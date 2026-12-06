@@ -1,4 +1,4 @@
-import { useState, type ClipboardEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { ArrowRight, CircleAlert, ClipboardPaste, Download, LoaderCircle, X } from 'lucide-react'
 import { Effects } from '@animate-ui/react/primitives/effects/effect'
 import { ShimmeringText } from '@animate-ui/react/primitives/texts/shimmering'
@@ -7,13 +7,15 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { saveFile, type MediaItem } from '@/lib/api'
+import { saveAll } from '@/lib/download'
+import type { MediaItem } from '@/lib/extract'
 import { PLATFORMS, detectPlatform, type Platform } from '@/lib/platforms'
 
 export type PanelState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'done'; items: MediaItem[] }
+  /** autoSave: the link was shared to the app, so download right away. */
+  | { status: 'done'; items: MediaItem[]; autoSave?: boolean }
   | { status: 'error'; message: string }
 
 type PlatformPanelProps = {
@@ -133,7 +135,7 @@ function Results({ platform, state }: { platform: Platform; state: PanelState })
         </div>
       )
     case 'done':
-      return <Gallery items={state.items} />
+      return <Gallery items={state.items} autoSave={state.autoSave} />
   }
 }
 
@@ -146,23 +148,31 @@ function summarize(items: MediaItem[]) {
     .join(' · ')
 }
 
-function Gallery({ items }: { items: MediaItem[] }) {
+function Gallery({ items, autoSave }: { items: MediaItem[]; autoSave?: boolean }) {
   const [saving, setSaving] = useState(false)
+  const autoSaved = useRef(false)
 
   async function downloadAll() {
     setSaving(true)
-    for (const [index, item] of items.entries()) {
-      // Browsers drop downloads that start in the same instant.
-      if (index > 0) await new Promise((resolve) => setTimeout(resolve, 400))
-      saveFile(item)
-    }
+    await saveAll(items)
     setSaving(false)
   }
+
+  useEffect(() => {
+    if (autoSave && !autoSaved.current) {
+      autoSaved.current = true
+      void downloadAll()
+    }
+    // Runs once per shared link; downloadAll only reads `items`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSave])
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <span className="text-sm text-muted-foreground">{summarize(items)}</span>
+        <span className="text-sm text-muted-foreground">
+          {saving ? 'Saving to your device…' : summarize(items)}
+        </span>
         {items.length > 1 && (
           <Button size="sm" variant="outline" onClick={downloadAll} disabled={saving}>
             {saving ? <LoaderCircle className="animate-spin" /> : <Download />}

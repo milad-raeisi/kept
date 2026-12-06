@@ -1,8 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Effect } from '@animate-ui/react/primitives/effects/effect'
+import { MonitorDown } from 'lucide-react'
 import { PlatformPanel, type PanelState } from '@/components/platform-panel'
+import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { extractMedia } from '@/lib/api'
+import { useInstallPrompt } from '@/hooks/use-install-prompt'
+import { extractMedia } from '@/lib/extract'
+import { takeIncomingLink } from '@/lib/incoming'
 import { PLATFORMS, PLATFORM_ORDER, detectPlatform, parseLink, type Platform } from '@/lib/platforms'
 
 type Panel = { url: string; state: PanelState }
@@ -22,7 +26,18 @@ export default function App() {
     setPanels((current) => ({ ...current, [platform]: { ...current[platform], ...patch } }))
   }
 
-  async function fetchMedia(from: Platform, rawUrl: string) {
+  const install = useInstallPrompt()
+
+  // A link shared to the installed app, or opened via web+videodl:
+  // fetch it and save the files straight away.
+  useEffect(() => {
+    const link = takeIncomingLink()
+    if (link) void fetchMedia(detectPlatform(link) ?? 'instagram', link, true)
+    // Only on launch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function fetchMedia(from: Platform, rawUrl: string, autoSave = false) {
     const url = rawUrl.trim()
     const platform = detectPlatform(url)
     if (!platform) {
@@ -33,11 +48,9 @@ export default function App() {
       return
     }
 
-    // A link from another platform goes to that platform's tab.
-    if (platform !== from) {
-      update(from, { url: '' })
-      setTab(platform)
-    }
+    // Show the link's own tab; a link pasted into another tab moves there.
+    if (platform !== from) update(from, { url: '' })
+    setTab(platform)
 
     requests.current[platform]?.abort()
     const controller = new AbortController()
@@ -46,7 +59,7 @@ export default function App() {
 
     try {
       const { items } = await extractMedia(url, controller.signal)
-      update(platform, { state: { status: 'done', items } })
+      update(platform, { state: { status: 'done', items, autoSave } })
     } catch (error) {
       if (controller.signal.aborted) return
       const message = error instanceof Error ? error.message : 'Something went wrong.'
@@ -58,7 +71,15 @@ export default function App() {
     <main className="mx-auto flex min-h-svh w-full max-w-2xl flex-col gap-10 px-4 py-16 sm:py-24">
       <Effect fade blur slide={{ offset: 12 }}>
         <header className="flex flex-col gap-2">
-          <h1 className="text-3xl font-semibold tracking-tight">Save photos & videos</h1>
+          <div className="flex items-start justify-between gap-4">
+            <h1 className="text-3xl font-semibold tracking-tight">Save photos & videos</h1>
+            {install && (
+              <Button variant="outline" size="sm" onClick={install}>
+                <MonitorDown />
+                Install
+              </Button>
+            )}
+          </div>
           <p className="text-muted-foreground">
             Paste a post link from Instagram, X or LinkedIn and download everything in it.
           </p>
@@ -94,7 +115,7 @@ export default function App() {
       </Effect>
 
       <footer className="mt-auto text-center text-xs text-muted-foreground">
-        Public posts only. Files stream straight from the platform; nothing is stored.
+        Public posts only. Install the app to share posts to it from other apps.
       </footer>
     </main>
   )

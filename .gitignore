@@ -23,6 +23,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Python tools (npm run setup)
+# Python tools from the old server version
 .venv
 __pycache__
+
+# Cloudflare Workers (wrangler dev)
+.wrangler

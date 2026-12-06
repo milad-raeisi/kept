@@ -1,0 +1,10 @@
+# The relay that lets the app read Instagram and LinkedIn pages.
+# Deployed by .github/workflows/deploy.yml; run locally with `npm run dev`.
+name = "video-dl-relay"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# Pages allowed to use the relay (comma-separated). Add yours if you fork.
+ALLOWED_ORIGINS = "https://milad-raeisi.github.io,http://localhost:5173,http://localhost:4173"

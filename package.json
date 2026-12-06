@@ -4,12 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "setup": "python3 -m venv .venv && .venv/bin/pip install --upgrade -r requirements.txt",
-    "dev": "concurrently --kill-others --names api,web --prefix-colors blue,green \"node --watch server/index.ts\" \"vite\"",
+    "dev": "concurrently --kill-others --names relay,web --prefix-colors blue,green \"wrangler dev --config worker/wrangler.toml --port 8787\" \"vite\"",
     "build": "tsc -b && vite build",
-    "start": "node server/index.ts --serve-app",
+    "preview": "vite preview",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "deploy:relay": "wrangler deploy --config worker/wrangler.toml"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",
@@ -34,7 +33,8 @@
     "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "wrangler": "^4.171.0"
   },
   "engines": {
     "node": ">=22.18"

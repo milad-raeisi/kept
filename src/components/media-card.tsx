@@ -1,20 +1,37 @@
-import { Download, Film, ImageIcon } from 'lucide-react'
+import { useState } from 'react'
+import { Download, Film, ImageIcon, LoaderCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { downloadHref, type MediaItem } from '@/lib/api'
+import { saveItem } from '@/lib/download'
+import type { MediaItem } from '@/lib/extract'
+import { relayMediaUrl } from '@/lib/relay'
 
 export function MediaCard({ item, index }: { item: MediaItem; index: number }) {
   const isVideo = item.type === 'video'
   const size = item.width && item.height ? `${item.width}×${item.height}` : null
+  const [saving, setSaving] = useState(false)
+  // If the CDN refuses to show the file here, show it through the relay.
+  const [src, setSrc] = useState(isVideo ? item.url : (item.preview ?? item.url))
+  const fallback = relayMediaUrl(isVideo ? item.url : (item.preview ?? item.url))
+  const useFallback = () => {
+    if (fallback && src !== fallback) setSrc(fallback)
+  }
+
+  async function save() {
+    setSaving(true)
+    await saveItem(item)
+    setSaving(false)
+  }
 
   return (
     <figure className="overflow-hidden rounded-xl border bg-card">
       <div className="aspect-square bg-muted">
         {isVideo ? (
           <video
-            src={item.src}
+            src={src}
             poster={item.preview ?? undefined}
+            onError={useFallback}
             controls
             preload="metadata"
             playsInline
@@ -22,7 +39,8 @@ export function MediaCard({ item, index }: { item: MediaItem; index: number }) {
           />
         ) : (
           <img
-            src={item.preview ?? item.src}
+            src={src}
+            onError={useFallback}
             alt={`Photo ${index + 1}`}
             loading="lazy"
             className="size-full object-cover"
@@ -39,10 +57,14 @@ export function MediaCard({ item, index }: { item: MediaItem; index: number }) {
         </Badge>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button asChild size="icon-sm" variant="ghost">
-              <a href={downloadHref(item)} download={item.filename} aria-label={`Download ${item.filename}`}>
-                <Download />
-              </a>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={save}
+              disabled={saving}
+              aria-label={`Download ${item.filename}`}
+            >
+              {saving ? <LoaderCircle className="animate-spin" /> : <Download />}
             </Button>
           </TooltipTrigger>
           <TooltipContent>Download</TooltipContent>
