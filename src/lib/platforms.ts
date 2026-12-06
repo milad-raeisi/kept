@@ -1,35 +1,119 @@
 import type { ComponentType, SVGProps } from 'react'
-import { InstagramIcon, LinkedInIcon, XIcon } from '@/components/brand-icons'
+import {
+  BlueskyIcon,
+  FacebookIcon,
+  InstagramIcon,
+  LinkedInIcon,
+  PinterestIcon,
+  RedditIcon,
+  ThreadsIcon,
+  TikTokIcon,
+  XIcon,
+  YouTubeIcon,
+} from '@/components/brand-icons'
 
-export type Platform = 'instagram' | 'twitter' | 'linkedin'
+export type Platform =
+  | 'instagram'
+  | 'youtube'
+  | 'twitter'
+  | 'tiktok'
+  | 'facebook'
+  | 'linkedin'
+  | 'threads'
+  | 'pinterest'
+  | 'reddit'
+  | 'bluesky'
 
 type PlatformInfo = {
   label: string
   Icon: ComponentType<SVGProps<SVGSVGElement>>
-  placeholder: string
+  /** What the app finds in a post there. */
   hint: string
+  /** Whether a link's hostname belongs to the platform. */
+  owns: (host: string) => boolean
 }
 
-export const PLATFORM_ORDER: Platform[] = ['instagram', 'twitter', 'linkedin']
+/** The order they are listed in: the most used first. */
+export const PLATFORM_ORDER: Platform[] = [
+  'instagram',
+  'youtube',
+  'twitter',
+  'tiktok',
+  'facebook',
+  'linkedin',
+  'threads',
+  'pinterest',
+  'reddit',
+  'bluesky',
+]
+
+/** The host is one of these domains or a subdomain of one. */
+const on =
+  (...domains: string[]) =>
+  (host: string) =>
+    domains.some((domain) => host === domain || host.endsWith(`.${domain}`))
 
 export const PLATFORMS: Record<Platform, PlatformInfo> = {
   instagram: {
     label: 'Instagram',
     Icon: InstagramIcon,
-    placeholder: 'https://www.instagram.com/p/…',
-    hint: 'Posts, reels and carousels.',
+    hint: 'Posts, reels and carousels',
+    owns: on('instagram.com', 'instagr.am'),
+  },
+  youtube: {
+    label: 'YouTube',
+    Icon: YouTubeIcon,
+    hint: 'Videos and Shorts',
+    owns: on('youtube.com', 'youtu.be'),
   },
   twitter: {
     label: 'X',
     Icon: XIcon,
-    placeholder: 'https://x.com/user/status/…',
-    hint: 'Photos, videos and GIFs in a post.',
+    hint: 'Photos, videos and GIFs',
+    owns: on('x.com', 'twitter.com'),
+  },
+  tiktok: {
+    label: 'TikTok',
+    Icon: TikTokIcon,
+    hint: 'Videos and photo slideshows',
+    owns: on('tiktok.com'),
+  },
+  facebook: {
+    label: 'Facebook',
+    Icon: FacebookIcon,
+    hint: 'Public videos, reels and photos',
+    owns: on('facebook.com', 'fb.watch', 'fb.com'),
   },
   linkedin: {
     label: 'LinkedIn',
     Icon: LinkedInIcon,
-    placeholder: 'https://www.linkedin.com/posts/…',
-    hint: 'Videos and photos in a post.',
+    hint: 'Videos and photos',
+    owns: on('linkedin.com', 'lnkd.in'),
+  },
+  threads: {
+    label: 'Threads',
+    Icon: ThreadsIcon,
+    hint: 'Photos, videos and carousels',
+    owns: on('threads.com', 'threads.net'),
+  },
+  pinterest: {
+    label: 'Pinterest',
+    Icon: PinterestIcon,
+    hint: 'Pins, videos and idea pins',
+    // pinterest.com, pinterest.co.uk, de.pinterest.com, … and pin.it short links
+    owns: (host) => /(^|\.)pinterest\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host) || on('pin.it')(host),
+  },
+  reddit: {
+    label: 'Reddit',
+    Icon: RedditIcon,
+    hint: 'Images, galleries and videos',
+    owns: on('reddit.com', 'redd.it'),
+  },
+  bluesky: {
+    label: 'Bluesky',
+    Icon: BlueskyIcon,
+    hint: 'Photos and videos',
+    owns: on('bsky.app'),
   },
 }
 
@@ -46,9 +130,5 @@ export function detectPlatform(text: string): Platform | null {
   const url = parseLink(text)
   if (!url) return null
   const host = url.hostname.toLowerCase()
-  const on = (domain: string) => host === domain || host.endsWith(`.${domain}`)
-  if (on('instagram.com')) return 'instagram'
-  if (on('x.com') || on('twitter.com')) return 'twitter'
-  if (on('linkedin.com')) return 'linkedin'
-  return null
+  return PLATFORM_ORDER.find((platform) => PLATFORMS[platform].owns(host)) ?? null
 }

@@ -5,10 +5,15 @@
  *    app opens ./?title=…&text=…&url=…  Apps often put the link inside "text".
  *  - Protocol handler (manifest "protocol_handlers"): a link such as
  *    web+videodl:https://x.com/user/status/123 opens ./?link=web+videodl:…
+ *  - An iPhone Shortcut in the share sheet opens ./?link=<the post's link>,
+ *    unencoded, so the post link's own "?…&…" follows "link=".
  */
 export function takeIncomingLink(): string | null {
-  const params = new URLSearchParams(window.location.search)
-  const values = ['link', 'url', 'text', 'title'].map((name) => params.get(name))
+  const { search } = window.location
+  const params = new URLSearchParams(search)
+  // Everything after "link=", which URLSearchParams would cut at the first "&".
+  const rawLink = search.match(/[?&]link=(.*)$/)?.[1]
+  const values = [rawLink ? safeDecode(rawLink) : null, ...['link', 'url', 'text', 'title'].map((name) => params.get(name))]
   if (!values.some(Boolean)) return null
 
   // Clear the address so a reload doesn't fetch the post again.
@@ -33,4 +38,12 @@ function findLink(value: string): string | null {
   // "web+videodl://x.com/…" without a scheme
   if (/^[\w-]+(\.[\w-]+)+\//.test(text)) text = `https://${text}`
   return text.match(/https?:\/\/[^\s<>"']+/i)?.[0] ?? null
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
 }

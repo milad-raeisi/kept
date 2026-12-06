@@ -2,7 +2,7 @@ import { extractInstagram } from './extractors/instagram'
 import { extractLinkedIn } from './extractors/linkedin'
 import { extractTwitter } from './extractors/twitter'
 import type { Extractor, RawItem } from './extractors/common'
-import { detectPlatform, parseLink, type Platform } from './platforms'
+import { PLATFORMS, detectPlatform, parseLink, type Platform } from './platforms'
 import { ExtractError } from './relay'
 
 export { ExtractError }
@@ -17,7 +17,7 @@ export type ExtractResult = {
   items: MediaItem[]
 }
 
-const EXTRACTORS: Record<Platform, Extractor> = {
+const EXTRACTORS: Partial<Record<Platform, Extractor>> = {
   instagram: extractInstagram,
   twitter: extractTwitter,
   linkedin: extractLinkedIn,
@@ -30,12 +30,14 @@ export async function extractMedia(link: string, signal?: AbortSignal): Promise<
   const url = parseLink(link)
   const platform = detectPlatform(link)
   if (!url || !platform) {
-    throw new ExtractError('Only Instagram, X and LinkedIn links work here.')
+    throw new ExtractError("That site isn't supported yet. Use a link from one of the sites listed.")
   }
+  const extractor = EXTRACTORS[platform]
+  if (!extractor) throw new ExtractError(`${PLATFORMS[platform].label} links are coming soon.`)
 
   let raw: RawItem[]
   try {
-    raw = await EXTRACTORS[platform](url, signal)
+    raw = await extractor(url, signal)
   } catch (error) {
     if (signal?.aborted || error instanceof ExtractError) throw error
     console.error(error)

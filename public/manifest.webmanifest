@@ -1,7 +1,7 @@
 {
   "name": "video-dl",
   "short_name": "video-dl",
-  "description": "Save the photos and videos in Instagram, X and LinkedIn posts.",
+  "description": "Save or share the photos and videos in posts from Instagram, YouTube, X, TikTok and more.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

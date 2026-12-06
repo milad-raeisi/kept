@@ -1,6 +1,6 @@
 /**
- * The Cloudflare Worker in worker/ that reads Instagram and LinkedIn pages for
- * us (they don't allow other sites to). Its address is baked in at build time.
+ * The Cloudflare Worker in worker/ that reads pages and files for us from the
+ * sites that don't let other sites read them. Its address is baked in at build time.
  */
 
 export const RELAY_URL: string | null = import.meta.env.VITE_RELAY_URL?.replace(/\/+$/, '') || null
@@ -13,7 +13,7 @@ export type RelayedPage = { status: number; finalUrl: string; text: string }
 export async function fetchPage(url: string, signal?: AbortSignal): Promise<RelayedPage> {
   if (!RELAY_URL) {
     throw new ExtractError(
-      'Instagram and LinkedIn need the relay, which is not set up yet. X links work without it.',
+      'Links from this site need the relay, which is not set up yet. X links work without it.',
     )
   }
   let response: Response

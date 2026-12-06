@@ -1,126 +1,167 @@
 import { useEffect, useRef, useState } from 'react'
 import { Effect } from '@animate-ui/react/primitives/effects/effect'
-import { MonitorDown } from 'lucide-react'
-import { PlatformPanel, type PanelState } from '@/components/platform-panel'
+import { Layers, MonitorDown, Share2, ShieldCheck } from 'lucide-react'
+import { Composer } from '@/components/composer'
+import { AnimatedLogo, LogoMark, type LogoMood } from '@/components/logo'
+import { Results, type PanelState } from '@/components/results'
+import { ShareSetup } from '@/components/share-setup'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useInstallPrompt } from '@/hooks/use-install-prompt'
 import { extractMedia } from '@/lib/extract'
 import { takeIncomingLink } from '@/lib/incoming'
-import { PLATFORMS, PLATFORM_ORDER, detectPlatform, parseLink, type Platform } from '@/lib/platforms'
+import { detectPlatform, parseLink } from '@/lib/platforms'
 
-type Panel = { url: string; state: PanelState }
+const FEATURES = [
+  { Icon: Layers, title: 'Every file in the post', text: 'Carousels, reels and videos, each in its original quality.' },
+  { Icon: Share2, title: 'Share without saving', text: 'Send a photo or video straight to another app or a friend.' },
+  { Icon: ShieldCheck, title: 'Private by design', text: 'Runs in your browser. No account, and nothing about you is stored.' },
+]
 
-const EMPTY_PANEL: Panel = { url: '', state: { status: 'idle' } }
+// Opened from the home screen: already installed, so no need for the setup guide.
+const installed = matchMedia('(display-mode: standalone)').matches
 
 export default function App() {
-  const [tab, setTab] = useState<Platform>('instagram')
-  const [panels, setPanels] = useState<Record<Platform, Panel>>({
-    instagram: EMPTY_PANEL,
-    twitter: EMPTY_PANEL,
-    linkedin: EMPTY_PANEL,
-  })
-  const requests = useRef<Partial<Record<Platform, AbortController>>>({})
-
-  function update(platform: Platform, patch: Partial<Panel>) {
-    setPanels((current) => ({ ...current, [platform]: { ...current[platform], ...patch } }))
-  }
-
+  const [url, setUrl] = useState('')
+  const [state, setState] = useState<PanelState>({ status: 'idle' })
+  const [mood, setMood] = useState<LogoMood>('idle')
+  const request = useRef<AbortController | null>(null)
   const install = useInstallPrompt()
 
   // A link shared to the installed app, or opened via web+videodl:
   // fetch it and save the files straight away.
   useEffect(() => {
     const link = takeIncomingLink()
-    if (link) void fetchMedia(detectPlatform(link) ?? 'instagram', link, true)
+    if (link) void fetchMedia(link, true)
     // Only on launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function fetchMedia(from: Platform, rawUrl: string, autoSave = false) {
-    const url = rawUrl.trim()
-    const platform = detectPlatform(url)
-    if (!platform) {
-      const message = parseLink(url)
-        ? 'Only Instagram, X and LinkedIn links work here.'
-        : `Paste a full ${PLATFORMS[from].label} link, starting with https://`
-      update(from, { url, state: { status: 'error', message } })
+  async function fetchMedia(rawUrl: string, autoSave = false) {
+    const link = rawUrl.trim()
+    setUrl(link)
+    request.current?.abort()
+
+    if (!detectPlatform(link)) {
+      const message = parseLink(link)
+        ? "That site isn't supported yet. Use a link from one of the sites listed."
+        : 'Paste the full link, starting with https://'
+      setState({ status: 'error', message })
+      setMood('error')
       return
     }
 
-    // Show the link's own tab; a link pasted into another tab moves there.
-    if (platform !== from) update(from, { url: '' })
-    setTab(platform)
-
-    requests.current[platform]?.abort()
     const controller = new AbortController()
-    requests.current[platform] = controller
-    update(platform, { url, state: { status: 'loading' } })
+    request.current = controller
+    setState({ status: 'loading' })
+    setMood('busy')
 
     try {
-      const { items } = await extractMedia(url, controller.signal)
-      update(platform, { state: { status: 'done', items, autoSave } })
+      const { items } = await extractMedia(link, controller.signal)
+      setState({ status: 'done', items, autoSave })
+      setMood('done')
     } catch (error) {
       if (controller.signal.aborted) return
-      const message = error instanceof Error ? error.message : 'Something went wrong.'
-      update(platform, { state: { status: 'error', message } })
+      setState({ status: 'error', message: error instanceof Error ? error.message : 'Something went wrong.' })
+      setMood('error')
     }
   }
 
   return (
-    <main className="mx-auto flex min-h-svh w-full max-w-2xl flex-col gap-10 px-4 py-16 sm:py-24">
-      <Effect fade blur slide={{ offset: 12 }}>
-        <header className="flex flex-col gap-2">
-          <div className="flex items-start justify-between gap-4">
-            <h1 className="text-3xl font-semibold tracking-tight">Save photos & videos</h1>
-            <div className="flex shrink-0 items-center gap-2">
-              <ThemeToggle />
-              {install && (
-                <Button variant="outline" size="sm" onClick={install}>
-                  <MonitorDown />
-                  Install
-                </Button>
-              )}
-            </div>
-          </div>
-          <p className="text-muted-foreground">
-            Paste a post link from Instagram, X or LinkedIn and download everything in it.
+    <div className="relative isolate flex min-h-svh flex-col overflow-x-clip">
+      <Backdrop />
+
+      <header className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between px-5 sm:px-8">
+        <a
+          href={import.meta.env.BASE_URL}
+          className="flex items-center gap-2.5 rounded-md text-[15px] font-semibold tracking-tight outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <LogoMark className="size-6" />
+          video-dl
+        </a>
+        <div className="flex items-center gap-1.5">
+          {install && (
+            <Button variant="outline" size="sm" className="h-8 rounded-full px-3" onClick={install}>
+              <MonitorDown />
+              Install app
+            </Button>
+          )}
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-5 pt-2 pb-20 sm:px-8 sm:pt-6">
+        <Effect fade zoom={{ initialScale: 0.9 }} blur>
+          <AnimatedLogo mood={mood} className="size-36 cursor-grab sm:size-44" />
+        </Effect>
+
+        <Effect fade blur slide={{ offset: 14 }} delay={90}>
+          <h1 className="bg-linear-to-b from-foreground to-foreground/60 bg-clip-text pb-1 text-center text-[2.6rem] leading-[1.04] font-semibold tracking-[-0.045em] text-balance text-transparent sm:text-6xl">
+            Save any post,
+            <br />
+            in full quality.
+          </h1>
+        </Effect>
+
+        <Effect fade blur slide={{ offset: 14 }} delay={160}>
+          <p className="mt-5 max-w-lg text-center text-base text-pretty text-muted-foreground sm:text-lg">
+            Photos and videos from Instagram, YouTube, TikTok and more. Save them, or share them straight to any app.
           </p>
-        </header>
-      </Effect>
+        </Effect>
 
-      <Effect fade blur slide={{ offset: 12 }} delay={80}>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as Platform)} className="gap-4">
-          <TabsList className="w-full group-data-horizontal/tabs:h-10">
-            {PLATFORM_ORDER.map((platform) => {
-              const { label, Icon } = PLATFORMS[platform]
-              return (
-                <TabsTrigger key={platform} value={platform}>
-                  <Icon />
-                  {label}
-                </TabsTrigger>
-              )
-            })}
-          </TabsList>
+        <Effect fade blur slide={{ offset: 14 }} delay={230} className="mt-10 w-full">
+          <Composer url={url} busy={state.status === 'loading'} onUrlChange={setUrl} onSubmit={fetchMedia} />
+          <div className="mt-10 empty:hidden">
+            <Results state={state} />
+          </div>
+        </Effect>
 
-          {PLATFORM_ORDER.map((platform) => (
-            <TabsContent key={platform} value={platform}>
-              <PlatformPanel
-                platform={platform}
-                url={panels[platform].url}
-                state={panels[platform].state}
-                onUrlChange={(url) => update(platform, { url })}
-                onSubmit={(url) => fetchMedia(platform, url)}
-              />
-            </TabsContent>
-          ))}
-        </Tabs>
-      </Effect>
+        {state.status === 'idle' && (
+          <Effect fade blur slide={{ offset: 14 }} delay={300} className="mt-16 w-full sm:mt-20">
+            <section
+              aria-label="Features"
+              className="grid gap-px overflow-hidden rounded-2xl border bg-border sm:grid-cols-3"
+            >
+              {FEATURES.map(({ Icon, title, text }) => (
+                <div key={title} className="flex gap-4 bg-background p-5 sm:block sm:p-6">
+                  <Icon className="size-5 shrink-0" strokeWidth={1.5} />
+                  <div>
+                    <h2 className="text-sm font-medium sm:mt-4">{title}</h2>
+                    <p className="mt-1 text-sm text-pretty text-muted-foreground">{text}</p>
+                  </div>
+                </div>
+              ))}
+            </section>
+            {!installed && (
+              <div className="mt-4">
+                <ShareSetup install={install} />
+              </div>
+            )}
+          </Effect>
+        )}
+      </main>
 
-      <footer className="mt-auto text-center text-xs text-muted-foreground">
-        Public posts only. Install the app to share posts to it from other apps.
+      <footer className="mx-auto flex w-full max-w-5xl flex-col items-center justify-between gap-2 px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:px-8">
+        <span>Public posts only. Files go from the platform straight to you.</span>
+        <a
+          href="https://github.com/milad-raeisi/video-dl"
+          target="_blank"
+          rel="noreferrer"
+          className="rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          Source on GitHub
+        </a>
       </footer>
-    </main>
+    </div>
+  )
+}
+
+/** A faint dot grid and a soft light behind the logo. */
+function Backdrop() {
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[46rem] overflow-hidden">
+      <div className="absolute inset-0 [background-image:radial-gradient(var(--border)_1px,transparent_1px)] [background-size:24px_24px] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_0%,#000_30%,transparent_100%)]" />
+      <div className="absolute top-[-14rem] left-1/2 h-[40rem] w-[64rem] -translate-x-1/2 [--glow:3.5%] [background:radial-gradient(closest-side,color-mix(in_oklch,var(--foreground)_var(--glow),transparent),transparent)] dark:[--glow:9%]" />
+    </div>
   )
 }
