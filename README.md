@@ -19,7 +19,7 @@ Instagram and LinkedIn don't let other websites read their pages (the browser bl
 | Platform  | Post read from                                   | Files downloaded from               |
 | --------- | ------------------------------------------------ | ----------------------------------- |
 | X         | api.fxtwitter.com, or X's embed API via the relay | X's servers, directly               |
-| Instagram | the relay                                        | Instagram's servers, or the relay   |
+| Instagram | Instagram's public embed or post page via the relay | Instagram's servers, or the relay   |
 | LinkedIn  | the relay                                        | LinkedIn's servers, directly        |
 
 X works without the relay. Instagram and LinkedIn need it.

@@ -78,6 +78,8 @@ jobs:
 
       - run: npm run lint
 
+      - run: node --test tests/instagram.test.mjs
+
       - name: Build
         run: npm run build
         env:
