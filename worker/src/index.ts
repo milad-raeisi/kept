@@ -1,5 +1,5 @@
 /**
- * video-dl relay: a tiny Cloudflare Worker.
+ * Kept relay: a tiny Cloudflare Worker.
  *
  * Most platforms don't let a web page on another site read their pages or
  * files (no CORS headers), so the app asks this worker to fetch them. All the
@@ -32,6 +32,7 @@ const PAGE_HOSTS = [
   'pinterest.com', // www., api. (pin.it redirects through it)
   'pin.it',
   'reddit.com', // www. and embed.
+  'tiktok.com', // www., m., vm. and vt. (short links redirect to www.)
 ]
 /** CDNs the app may download files from. */
 const MEDIA_HOSTS = [
@@ -44,6 +45,9 @@ const MEDIA_HOSTS = [
   'redd.it', // i., v., packaged-media., preview.
   'bsky.app', // cdn., when an account's own server can't be found
   'bsky.network', // the servers Bluesky hosts accounts on
+  'tiktokcdn.com', // photos and covers (p16-…, p19-…)
+  'tiktokcdn-us.com',
+  'tiktokcdn-eu.com',
 ]
 
 const PASS_THROUGH = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']
@@ -81,16 +85,15 @@ function reply(status: number, message: string, headers: Record<string, string> 
   })
 }
 
+const PAGE_HEADERS = {
+  ...BROWSER_HEADERS,
+  Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Dest': 'document',
+}
+
 async function relayPage(target: URL, cors: Record<string, string>) {
-  const upstream = await fetch(target.href, {
-    headers: {
-      ...BROWSER_HEADERS,
-      Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-      'Sec-Fetch-Mode': 'navigate',
-      'Sec-Fetch-Dest': 'document',
-    },
-    redirect: 'follow',
-  })
+  const upstream = await fetch(target.href, { headers: PAGE_HEADERS, redirect: 'follow' })
   return new Response(upstream.body, {
     status: upstream.status,
     headers: {
@@ -103,13 +106,20 @@ async function relayPage(target: URL, cors: Record<string, string>) {
   })
 }
 
-async function relayMedia(request: Request, target: URL, filename: string | null, cors: Record<string, string>) {
-  const headers: Record<string, string> = { ...BROWSER_HEADERS, 'Accept-Encoding': 'identity' }
+async function relayMedia(
+  request: Request,
+  target: URL,
+  filename: string | null,
+  cors: Record<string, string>,
+  upstreamHeaders: Record<string, string> = {},
+  hosts = MEDIA_HOSTS,
+) {
+  const headers: Record<string, string> = { ...BROWSER_HEADERS, 'Accept-Encoding': 'identity', ...upstreamHeaders }
   const range = request.headers.get('Range')
   if (range) headers.Range = range
 
   const upstream = await fetch(target.href, { headers, redirect: 'follow' })
-  if (!hostAllowed(new URL(upstream.url), MEDIA_HOSTS)) return reply(502, 'Unexpected redirect.', cors)
+  if (!hostAllowed(new URL(upstream.url), hosts)) return reply(502, 'Unexpected redirect.', cors)
   if (!upstream.ok) return reply(upstream.status, `The platform answered ${upstream.status}.`, cors)
 
   const out: Record<string, string> = {
@@ -170,6 +180,45 @@ async function relayYouTube(request: Request, videoId: string, filename: string 
   return reply(502, 'YouTube did not offer a file with sound.', cors)
 }
 
+/** Where TikTok's post page may send the /tiktok route for the file. */
+const TIKTOK_FILE_HOSTS = ['tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com']
+
+type TikTokFile = { UrlKey?: string; UrlList?: string[] }
+type TikTokVideo = { PlayAddrStruct?: TikTokFile; bitrateInfo?: { PlayAddr?: TikTokFile }[] }
+
+/**
+ * A TikTok video. Its file links only work with the tt_chain_token cookie
+ * that their own page set (any other token gets 403) and a TikTok Referer,
+ * so the worker reads the page and downloads the file in the same request.
+ * `key` is the UrlKey of the file the app picked; without it, TikTok's default.
+ */
+async function relayTikTok(
+  request: Request,
+  id: string,
+  key: string | null,
+  filename: string | null,
+  cors: Record<string, string>,
+) {
+  const page = await fetch(`https://www.tiktok.com/@/video/${id}`, { headers: PAGE_HEADERS, redirect: 'follow' })
+  if (!page.ok) return reply(page.status === 429 ? 429 : 502, `TikTok answered ${page.status}.`, cors)
+  const token = page.headers
+    .getSetCookie()
+    .map((cookie) => cookie.match(/^tt_chain_token=([^;]+)/)?.[1])
+    .find(Boolean)
+  const json = (await page.text()).match(/<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/)?.[1]
+  let video: TikTokVideo | undefined
+  try {
+    video = json ? JSON.parse(json).__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct?.video : undefined
+  } catch {
+    // handled below
+  }
+  const picked = video?.bitrateInfo?.find((variant) => key && variant.PlayAddr?.UrlKey === key)?.PlayAddr
+  const fileUrl = (picked ?? video?.PlayAddrStruct)?.UrlList?.[0]
+  if (!token || !fileUrl) return reply(502, 'TikTok did not offer this video.', cors)
+  const headers = { Cookie: `tt_chain_token=${token}`, Referer: 'https://www.tiktok.com/' }
+  return relayMedia(request, new URL(fileUrl), filename, cors, headers, TIKTOK_FILE_HOSTS)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -195,6 +244,15 @@ export default {
         if (!/^[\w-]{11}$/.test(videoId)) return reply(400, 'Not a YouTube video id.', cors)
         return await relayYouTube(request, videoId, url.searchParams.get('filename'), cors)
       }
+      // No Origin check, like /media: a <video> element sends none.
+      if (url.pathname === '/tiktok') {
+        const id = url.searchParams.get('id') ?? ''
+        const key = url.searchParams.get('key')
+        if (!/^\d{5,25}$/.test(id) || (key !== null && !/^\w{1,200}$/.test(key))) {
+          return reply(400, 'Not a TikTok video.', cors)
+        }
+        return await relayTikTok(request, id, key, url.searchParams.get('filename'), cors)
+      }
       if (url.pathname === '/media') {
         if (!target || !hostAllowed(target, MEDIA_HOSTS)) return reply(400, 'That host is not allowed.', cors)
         return await relayMedia(request, target, url.searchParams.get('filename'), cors)
@@ -202,6 +260,6 @@ export default {
     } catch {
       return reply(502, 'Could not reach the platform.', cors)
     }
-    return reply(200, 'video-dl relay', cors)
+    return reply(200, 'Kept relay', cors)
   },
 }

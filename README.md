@@ -1,8 +1,10 @@
-# video-dl
+# Kept
 
-Paste a link to a post and save or share every photo and video in it. Links from Instagram, YouTube, X (Twitter), Facebook, LinkedIn, Threads, Pinterest, Reddit and Bluesky work; the app works out which site a link is from. You can install it as an app, share posts to it from other apps (on an iPhone, through a Shortcut), and open `web+videodl:` links with it.
+Paste a link to a post and save or share every photo and video in it. Links from Instagram, YouTube, X (Twitter), Facebook, LinkedIn, Threads, Pinterest, Reddit and Bluesky work; the app works out which site a link is from. You can install it as an app, share posts to it from other apps (on an iPhone, through a Shortcut), and open `web+kept:` links with it.
 
 **Live:** https://milad-raeisi.github.io/video-dl/
+
+The app was called video-dl at first; the repository and its address keep that name.
 
 Built with Vite, React, Tailwind, shadcn/ui, [animate-ui](https://animate-ui.com) and [Three.js](https://threejs.org) (the animated logo).
 
@@ -66,19 +68,19 @@ Open the site, then:
 - **Android:** in Chrome's menu, tap **Install app** (or **Add to Home screen**).
 - **iPhone and iPad:** in Safari, tap Share → **Add to Home Screen**.
 
-**Sharing a post to the app:** after installing on Android or ChromeOS, tap **Share** on a post in YouTube, Instagram, X or any other app and pick **video-dl**. The app opens, finds the files and saves them.
+**Sharing a post to the app:** after installing on Android or ChromeOS, tap **Share** on a post in YouTube, Instagram, X or any other app and pick **Kept**. The app opens, finds the files and saves them.
 
-**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the video-dl shortcut](https://www.icloud.com/shortcuts/f5e87a681ed54fa8b4ca710d732363b3), then tap **Share** on a post, scroll down and pick **video-dl**. The shortcut takes the first link in what was shared, URL-encodes it and opens `https://milad-raeisi.github.io/video-dl/?link=<the link>` in Safari, which fetches and saves the post. Run on its own, it uses the link you copied. To make your own (for a fork), build those same steps: Get URLs from Input → Get Item from List → URL Encode → Open URLs, with **Show in Share Sheet** turned on.
+**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the Kept shortcut](https://www.icloud.com/shortcuts/68d0083de71641d799e56fea58415a86), then tap **Share** on a post, scroll down and pick **Kept**. The shortcut takes the first link in what was shared, URL-encodes it and opens `https://milad-raeisi.github.io/video-dl/?link=<the link>` in Safari, which fetches and saves the post. Run on its own, it uses the link you copied. To make your own (for a fork), build those same steps: Get URLs from Input → Get Item from List → URL Encode → Open URLs, with **Show in Share Sheet** turned on.
 
 You can also copy a link and paste it into the app; pasting into the empty box fetches the post right away.
 
-**`web+videodl:` links:** after installing on a computer, the app opens links like this one and downloads the post:
+**`web+kept:` links:** after installing on a computer, the app opens links like this one and downloads the post:
 
 ```
-web+videodl:https://x.com/user/status/1234567890
+web+kept:https://x.com/user/status/1234567890
 ```
 
-The first time, the browser asks whether video-dl may open these links. Any page can link to the app this way, as can an `?link=` address:
+The first time, the browser asks whether Kept may open these links. Any page can link to the app this way, as can an `?link=` address:
 
 ```
 https://milad-raeisi.github.io/video-dl/?link=https%3A%2F%2Fx.com%2Fuser%2Fstatus%2F1234567890
@@ -88,7 +90,7 @@ https://milad-raeisi.github.io/video-dl/?link=https%3A%2F%2Fx.com%2Fuser%2Fstatu
 | ----------------- | -------------------------------------------------- |
 | Install           | Chrome, Edge, Samsung Internet; Safari on iOS/macOS |
 | Share to the app  | Chrome and Edge on Android; ChromeOS; iPhone and iPad through the Shortcut |
-| `web+videodl:`    | Installed app in Chrome or Edge on a computer      |
+| `web+kept:`       | Installed app in Chrome or Edge on a computer      |
 | Works offline     | The app opens offline; posts need a connection     |
 
 ## Running it locally
@@ -119,7 +121,7 @@ npx wrangler dev --config worker/wrangler.toml --port 8787   # in a second termi
 | [src/lib/platforms.ts](src/lib/platforms.ts) | The supported sites, and which one a link is from  |
 | [src/lib/extract.ts](src/lib/extract.ts)     | Picks the extractor and names the files            |
 | [src/lib/download.ts](src/lib/download.ts)   | Saves files to the device, and shares them         |
-| [src/lib/incoming.ts](src/lib/incoming.ts)   | Reads shared links and `web+videodl:` links        |
+| [src/lib/incoming.ts](src/lib/incoming.ts)   | Reads shared links and `web+kept:` links           |
 | [public/manifest.webmanifest](public/manifest.webmanifest), [public/sw.js](public/sw.js) | Install, share target, protocol handler, offline |
 | [src/lib/logo-scene.ts](src/lib/logo-scene.ts) | The animated 3D logo (Three.js, loaded after the page) |
 | [src/components/share-setup.tsx](src/components/share-setup.tsx) | The share-menu guide and the iPhone Shortcut link |

@@ -76,6 +76,7 @@ const VIDEO_QUALITY: Partial<Record<Platform, string>> = {
   facebook: 'Videos in 720p: the highest quality Facebook offers in one file with sound.',
   threads: 'Videos in 720p: the highest quality Threads offers in one file with sound.',
   pinterest: 'Videos in 720p: the highest quality Pinterest offers in one file.',
+  tiktok: 'Without the watermark, in the best quality that plays on every device.',
 }
 
 function Gallery({ platform, items, autoSave }: { platform: Platform; items: MediaItem[]; autoSave?: boolean }) {

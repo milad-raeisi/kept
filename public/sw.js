@@ -1,4 +1,4 @@
-// video-dl service worker.
+// Kept service worker.
 // Pages come from the network first, so a new deploy shows up on the next
 // launch; the cached copy is only used offline. Built assets have hashed
 // names, so they are served from the cache once fetched.

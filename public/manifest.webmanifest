@@ -1,6 +1,6 @@
 {
-  "name": "video-dl",
-  "short_name": "video-dl",
+  "name": "Kept",
+  "short_name": "Kept",
   "description": "Save or share the photos and videos in posts from Instagram, YouTube, X, TikTok and more.",
   "start_url": "./",
   "scope": "./",
@@ -18,7 +18,7 @@
     "params": { "title": "title", "text": "text", "url": "url" }
   },
   "protocol_handlers": [
-    { "protocol": "web+videodl", "url": "./?link=%s" }
+    { "protocol": "web+kept", "url": "./?link=%s" }
   ],
   "launch_handler": { "client_mode": "navigate-existing" }
 }

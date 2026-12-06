@@ -5,10 +5,11 @@ import { extractLinkedIn } from './extractors/linkedin'
 import { extractPinterest } from './extractors/pinterest'
 import { extractReddit } from './extractors/reddit'
 import { extractThreads } from './extractors/threads'
+import { extractTikTok } from './extractors/tiktok'
 import { extractTwitter } from './extractors/twitter'
 import { extractYouTube, youtubeVideoId } from './extractors/youtube'
 import type { Extractor, RawItem } from './extractors/common'
-import { PLATFORMS, detectPlatform, parseLink, type Platform } from './platforms'
+import { detectPlatform, parseLink, type Platform } from './platforms'
 import { ExtractError } from './relay'
 
 export { ExtractError }
@@ -23,10 +24,11 @@ export type ExtractResult = {
   items: MediaItem[]
 }
 
-const EXTRACTORS: Partial<Record<Platform, Extractor>> = {
+const EXTRACTORS: Record<Platform, Extractor> = {
   instagram: extractInstagram,
   youtube: extractYouTube,
   twitter: extractTwitter,
+  tiktok: extractTikTok,
   facebook: extractFacebook,
   linkedin: extractLinkedIn,
   threads: extractThreads,
@@ -45,7 +47,6 @@ export async function extractMedia(link: string, signal?: AbortSignal): Promise<
     throw new ExtractError("That site isn't supported yet. Use a link from one of the sites listed.")
   }
   const extractor = EXTRACTORS[platform]
-  if (!extractor) throw new ExtractError(`${PLATFORMS[platform].label} links are coming soon.`)
 
   let raw: RawItem[]
   try {
@@ -76,6 +77,10 @@ export async function extractMedia(link: string, signal?: AbortSignal): Promise<
 const SLUG_PATTERNS: Partial<Record<Platform, RegExp[]>> = {
   instagram: [/\/(?:p|reels?|tv)\/([\w-]+)/],
   twitter: [/\/status(?:es)?\/(\d+)/],
+  tiktok: [
+    /\/(?:video|photo|v)\/(\d+)/, // /@user/video/<id>, /@user/photo/<id>, m.tiktok.com/v/<id>.html
+    /^\/(?:t\/)?([\w-]+)\/?(?:\?|$)/, // vm.tiktok.com/<code>, vt.tiktok.com/<code>, tiktok.com/t/<code>
+  ],
   facebook: [
     /\/videos\/(?:[^/?#]+\/)?(\d+)/, // /<page>/videos/<slug>/<id>
     /\/reels?\/(\d+)/,

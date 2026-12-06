@@ -10,13 +10,13 @@ const isIOS = () =>
 
 /**
  * The iPhone Shortcut, shared from iCloud. It shows up in the share menu as
- * "video-dl" and opens this site at ?link=<the shared post's link>, which
+ * "Kept" and opens this site at ?link=<the shared post's link>, which
  * fetches the post and saves it (see src/lib/incoming.ts and the README).
  */
-const SHORTCUT_LINK = 'https://www.icloud.com/shortcuts/f5e87a681ed54fa8b4ca710d732363b3'
+const SHORTCUT_LINK = 'https://www.icloud.com/shortcuts/68d0083de71641d799e56fea58415a86'
 
 /**
- * How to get video-dl into the phone's share menu. Android lists installed
+ * How to get Kept into the phone's share menu. Android lists installed
  * web apps there (manifest "share_target"); iOS doesn't, so on an iPhone a
  * Shortcut stands in for it.
  */
@@ -39,14 +39,14 @@ export function ShareSetup({ install }: { install: (() => void) | null }) {
         </>
       ),
       <>
-        In YouTube, Instagram, X or any other app, tap <b>Share</b> and pick <b>video-dl</b>. It may be under{' '}
+        In YouTube, Instagram, X or any other app, tap <b>Share</b> and pick <b>Kept</b>. It may be under{' '}
         <b>More</b>.
       </>,
-      <>video-dl opens, finds the photos and videos, and saves them.</>,
+      <>Kept opens, finds the photos and videos, and saves them.</>,
     ],
     iphone: [
       <>
-        Add the video-dl shortcut:{' '}
+        Add the Kept shortcut:{' '}
         <Button size="xs" variant="outline" className="ml-0.5 align-middle" asChild>
           <a href={SHORTCUT_LINK} target="_blank" rel="noreferrer">
             <Plus />
@@ -55,9 +55,9 @@ export function ShareSetup({ install }: { install: (() => void) | null }) {
         </Button>
       </>,
       <>
-        In YouTube, Instagram, X or any other app, tap <b>Share</b>, scroll down, and pick <b>video-dl</b>.
+        In YouTube, Instagram, X or any other app, tap <b>Share</b>, scroll down, and pick <b>Kept</b>.
       </>,
-      <>video-dl opens here, finds the photos and videos, and saves them.</>,
+      <>Kept opens here, finds the photos and videos, and saves them.</>,
     ],
   }
 
@@ -69,7 +69,7 @@ export function ShareSetup({ install }: { install: (() => void) | null }) {
             Save straight from the share menu
           </h2>
           <p className="mt-1 text-sm text-pretty text-muted-foreground">
-            Share a post from any app to video-dl, and it opens and downloads the files on its own.
+            Share a post from any app to Kept, and it opens and downloads the files on its own.
           </p>
         </div>
         <div className="inline-flex shrink-0 self-start rounded-lg bg-muted p-0.5 text-xs font-medium">

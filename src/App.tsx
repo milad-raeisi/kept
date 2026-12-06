@@ -28,7 +28,7 @@ export default function App() {
   const request = useRef<AbortController | null>(null)
   const install = useInstallPrompt()
 
-  // A link shared to the installed app, or opened via web+videodl:
+  // A link shared to the installed app, or opened via web+kept:
   // fetch it and save the files straight away.
   useEffect(() => {
     const link = takeIncomingLink()
@@ -77,7 +77,7 @@ export default function App() {
           className="flex items-center gap-2.5 rounded-md text-[15px] font-semibold tracking-tight outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <LogoMark className="size-6" />
-          video-dl
+          Kept
         </a>
         <div className="flex items-center gap-1.5">
           {install && (
@@ -97,7 +97,7 @@ export default function App() {
 
         <Effect fade blur slide={{ offset: 14 }} delay={90}>
           <h1 className="bg-linear-to-b from-foreground to-foreground/60 bg-clip-text pb-1 text-center text-[2.6rem] leading-[1.04] font-semibold tracking-[-0.045em] text-balance text-transparent sm:text-6xl">
-            Save any post,
+            Keep any post,
             <br />
             in full quality.
           </h1>

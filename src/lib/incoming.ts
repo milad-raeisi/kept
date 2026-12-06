@@ -4,7 +4,8 @@
  *  - Share target (manifest "share_target"): sharing a post to the installed
  *    app opens ./?title=…&text=…&url=…  Apps often put the link inside "text".
  *  - Protocol handler (manifest "protocol_handlers"): a link such as
- *    web+videodl:https://x.com/user/status/123 opens ./?link=web+videodl:…
+ *    web+kept:https://x.com/user/status/123 opens ./?link=web+kept:…
+ *    (web+videodl: is the scheme from before the app was renamed.)
  *  - The iPhone Shortcut in the share sheet opens ./?link=<the post's link>,
  *    URL-encoded. A hand-made one may leave it unencoded, with the post
  *    link's own "?…&…" after "link=", so everything after "link=" is read.
@@ -28,7 +29,7 @@ export function takeIncomingLink(): string | null {
 }
 
 function findLink(value: string): string | null {
-  let text = value.trim().replace(/^web\+videodl:(\/\/)?/i, '')
+  let text = value.trim().replace(/^web\+(?:kept|videodl):(\/\/)?/i, '')
   if (/^https?%3A/i.test(text)) {
     try {
       text = decodeURIComponent(text)
@@ -36,7 +37,7 @@ function findLink(value: string): string | null {
       // keep as is
     }
   }
-  // "web+videodl://x.com/…" without a scheme
+  // "web+kept://x.com/…" without a scheme
   if (/^[\w-]+(\.[\w-]+)+\//.test(text)) text = `https://${text}`
   return text.match(/https?:\/\/[^\s<>"']+/i)?.[0] ?? null
 }
