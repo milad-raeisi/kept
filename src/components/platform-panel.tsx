@@ -58,8 +58,8 @@ export function PlatformPanel({ platform, url, state, onUrlChange, onSubmit }: P
 
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={submit} className="flex gap-2">
-        <div className="relative flex-1">
+      <form onSubmit={submit} className="flex flex-col gap-2">
+        <div className="relative w-full">
           <Input
             name="url"
             value={url}
@@ -70,7 +70,7 @@ export function PlatformPanel({ platform, url, state, onUrlChange, onSubmit }: P
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
-            className="h-10 pr-10"
+            className="h-11 pr-10 placeholder:opacity-45"
           />
           <div className="absolute inset-y-0 right-1 flex items-center">
             <Tooltip>
@@ -89,7 +89,7 @@ export function PlatformPanel({ platform, url, state, onUrlChange, onSubmit }: P
             </Tooltip>
           </div>
         </div>
-        <Button type="submit" size="lg" className="h-10 px-4" disabled={busy || !url.trim()}>
+        <Button type="submit" size="lg" className="h-10 w-full px-5 sm:w-auto sm:self-end" disabled={busy || !url.trim()}>
           {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
           Fetch
         </Button>

@@ -7,19 +7,19 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="Save the photos and videos in Instagram, X and LinkedIn posts." />
     <!-- Some CDNs refuse files when the request names another site. -->
     <meta name="referrer" content="no-referrer" />
     <title>video-dl · save photos & videos</title>
     <script>
-      // Follow the system light/dark setting, before first paint.
+      // Restore the saved choice before the app and its styles load.
       ;(() => {
-        const dark = window.matchMedia('(prefers-color-scheme: dark)')
-        const apply = () => document.documentElement.classList.toggle('dark', dark.matches)
-        apply()
-        dark.addEventListener('change', apply)
+        let theme
+        try { theme = localStorage.getItem('video-dl-theme') } catch {}
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.classList.toggle('dark', dark)
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#0a0a0a' : '#ffffff'
       })()
     </script>
   </head>

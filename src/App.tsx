@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Effect } from '@animate-ui/react/primitives/effects/effect'
 import { MonitorDown } from 'lucide-react'
 import { PlatformPanel, type PanelState } from '@/components/platform-panel'
+import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useInstallPrompt } from '@/hooks/use-install-prompt'
@@ -73,12 +74,15 @@ export default function App() {
         <header className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-4">
             <h1 className="text-3xl font-semibold tracking-tight">Save photos & videos</h1>
-            {install && (
-              <Button variant="outline" size="sm" onClick={install}>
-                <MonitorDown />
-                Install
-              </Button>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              <ThemeToggle />
+              {install && (
+                <Button variant="outline" size="sm" onClick={install}>
+                  <MonitorDown />
+                  Install
+                </Button>
+              )}
+            </div>
           </div>
           <p className="text-muted-foreground">
             Paste a post link from Instagram, X or LinkedIn and download everything in it.
