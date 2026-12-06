@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useShare } from '@/hooks/use-share'
 import { saveItem } from '@/lib/download'
 import type { MediaItem } from '@/lib/extract'
-import { relayMediaUrl } from '@/lib/relay'
+import { relayFileUrl, relayMediaUrl } from '@/lib/relay'
 
 type MediaCardProps = {
   item: MediaItem
@@ -26,7 +26,7 @@ export function MediaCard({ item, index, canShare, natural = false }: MediaCardP
 
   // If the CDN refuses to show the file here, show it through the relay.
   const [src, setSrc] = useState(isVideo ? item.url : (item.preview ?? item.url))
-  const fallback = relayMediaUrl(isVideo ? item.url : (item.preview ?? item.url))
+  const fallback = isVideo ? relayFileUrl(item) : relayMediaUrl(item.preview ?? item.url)
   const useFallback = () => {
     if (fallback && src !== fallback) setSrc(fallback)
   }
@@ -50,7 +50,7 @@ export function MediaCard({ item, index, canShare, natural = false }: MediaCardP
             controls
             preload="metadata"
             playsInline
-            className="size-full object-cover"
+            className="absolute inset-0 size-full object-cover"
           />
         ) : (
           <img
@@ -58,7 +58,7 @@ export function MediaCard({ item, index, canShare, natural = false }: MediaCardP
             onError={useFallback}
             alt={`Photo ${index + 1}`}
             loading="lazy"
-            className="size-full object-cover"
+            className="absolute inset-0 size-full object-cover"
           />
         )}
         <span className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-1 text-[11px] leading-none font-medium shadow-xs backdrop-blur-md">

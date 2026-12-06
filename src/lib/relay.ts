@@ -37,3 +37,12 @@ export function relayMediaUrl(url: string, filename?: string): string | null {
   if (filename) params.set('filename', filename)
   return `${RELAY_URL}/media?${params}`
 }
+
+/** A found file streamed through the relay, by its relay path if it has one. */
+export function relayFileUrl(file: { url: string; relayPath?: string }, filename?: string): string | null {
+  if (!file.relayPath) return relayMediaUrl(file.url, filename)
+  if (!RELAY_URL) return null
+  const url = new URL(`${RELAY_URL}${file.relayPath}`)
+  if (filename) url.searchParams.set('filename', filename)
+  return url.href
+}

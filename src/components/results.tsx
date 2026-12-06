@@ -9,12 +9,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useShare } from '@/hooks/use-share'
 import { canShareFiles, forgetFiles, saveAll } from '@/lib/download'
 import type { MediaItem } from '@/lib/extract'
+import type { Platform } from '@/lib/platforms'
 
 export type PanelState =
   | { status: 'idle' }
   | { status: 'loading' }
   /** autoSave: the link was shared to the app, so download right away. */
-  | { status: 'done'; items: MediaItem[]; autoSave?: boolean }
+  | { status: 'done'; platform: Platform; items: MediaItem[]; autoSave?: boolean }
   | { status: 'error'; message: string }
 
 /** What shows under the link box: progress, an error, or the files. */
@@ -37,7 +38,7 @@ export function Results({ state }: { state: PanelState }) {
         </div>
       )
     case 'done':
-      return <Gallery items={state.items} autoSave={state.autoSave} />
+      return <Gallery platform={state.platform} items={state.items} autoSave={state.autoSave} />
   }
 }
 
@@ -69,7 +70,14 @@ function summarize(items: MediaItem[]) {
   return [videos && plural(videos, 'video'), photos && plural(photos, 'photo')].filter(Boolean).join(' · ')
 }
 
-function Gallery({ items, autoSave }: { items: MediaItem[]; autoSave?: boolean }) {
+/** What to say about videos' quality, where it isn't the original. */
+const VIDEO_QUALITY: Partial<Record<Platform, string>> = {
+  youtube: '360p: the highest quality YouTube offers in one file with sound.',
+  facebook: 'Videos in 720p: the highest quality Facebook offers in one file with sound.',
+  threads: 'Videos in 720p: the highest quality Threads offers in one file with sound.',
+}
+
+function Gallery({ platform, items, autoSave }: { platform: Platform; items: MediaItem[]; autoSave?: boolean }) {
   const canShare = useMemo(() => canShareFiles(), [])
   const sharing = useShare(items)
   const [saving, setSaving] = useState(false)
@@ -117,7 +125,10 @@ function Gallery({ items, autoSave }: { items: MediaItem[]; autoSave?: boolean }
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-0.5">
           <p className="text-sm font-medium">{saving ? 'Saving to your device…' : summarize(items)}</p>
-          <p className="text-xs text-muted-foreground">Original quality, straight from the platform.</p>
+          <p className="text-xs text-muted-foreground">
+            {(items.some((item) => item.type === 'video') && VIDEO_QUALITY[platform]) ||
+              'Original quality, straight from the platform.'}
+          </p>
         </div>
         {items.length > 1 && (
           <div className={cn('grid gap-2 sm:flex', canShare ? 'grid-cols-2' : 'grid-cols-1')}>

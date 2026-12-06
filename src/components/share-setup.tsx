@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Check, Copy, MonitorDown } from 'lucide-react'
+import { MonitorDown, Plus } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 
@@ -8,8 +8,12 @@ type Device = 'android' | 'iphone'
 const isIOS = () =>
   /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
 
-/** Opening this address with a post link after it fetches and saves that post. */
-const SHORTCUT_ADDRESS = `${window.location.origin}${import.meta.env.BASE_URL}?link=`
+/**
+ * The iPhone Shortcut, shared from iCloud. It shows up in the share menu as
+ * "video-dl" and opens this site at ?link=<the shared post's link>, which
+ * fetches the post and saves it (see src/lib/incoming.ts and the README).
+ */
+const SHORTCUT_LINK = 'https://www.icloud.com/shortcuts/f5e87a681ed54fa8b4ca710d732363b3'
 
 /**
  * How to get video-dl into the phone's share menu. Android lists installed
@@ -18,17 +22,6 @@ const SHORTCUT_ADDRESS = `${window.location.origin}${import.meta.env.BASE_URL}?l
  */
 export function ShareSetup({ install }: { install: (() => void) | null }) {
   const [device, setDevice] = useState<Device>(() => (isIOS() ? 'iphone' : 'android'))
-  const [copied, setCopied] = useState(false)
-
-  async function copyAddress() {
-    try {
-      await navigator.clipboard.writeText(SHORTCUT_ADDRESS)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // The address is on screen to copy by hand.
-    }
-  }
 
   const steps: Record<Device, ReactNode[]> = {
     android: [
@@ -53,23 +46,18 @@ export function ShareSetup({ install }: { install: (() => void) | null }) {
     ],
     iphone: [
       <>
-        Open the <b>Shortcuts</b> app, tap <b>+</b>, and name the new shortcut <b>video-dl</b>.
+        Add the video-dl shortcut:{' '}
+        <Button size="xs" variant="outline" className="ml-0.5 align-middle" asChild>
+          <a href={SHORTCUT_LINK} target="_blank" rel="noreferrer">
+            <Plus />
+            Get shortcut
+          </a>
+        </Button>
       </>,
       <>
-        Tap <Key>ⓘ</Key> and turn on <b>Show in Share Sheet</b>.
+        In YouTube, Instagram, X or any other app, tap <b>Share</b>, scroll down, and pick <b>video-dl</b>.
       </>,
-      <>
-        Add the action <b>Open URLs</b>. Paste this as its address, then add <b>Shortcut Input</b> right after it:
-        <span className="mt-2 flex items-center gap-1 rounded-lg border bg-muted/60 py-1 pr-1 pl-2.5">
-          <code className="min-w-0 flex-1 truncate font-mono text-xs">{SHORTCUT_ADDRESS}</code>
-          <Button size="icon-sm" variant="ghost" onClick={copyAddress} aria-label="Copy address">
-            {copied ? <Check /> : <Copy />}
-          </Button>
-        </span>
-      </>,
-      <>
-        Now tap <b>Share</b> on any post and pick <b>video-dl</b>. It opens here and the download starts.
-      </>,
+      <>video-dl opens here, finds the photos and videos, and saves them.</>,
     ],
   }
 

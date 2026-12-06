@@ -1,6 +1,9 @@
+import { extractFacebook } from './extractors/facebook'
 import { extractInstagram } from './extractors/instagram'
 import { extractLinkedIn } from './extractors/linkedin'
+import { extractThreads } from './extractors/threads'
 import { extractTwitter } from './extractors/twitter'
+import { extractYouTube, youtubeVideoId } from './extractors/youtube'
 import type { Extractor, RawItem } from './extractors/common'
 import { PLATFORMS, detectPlatform, parseLink, type Platform } from './platforms'
 import { ExtractError } from './relay'
@@ -19,8 +22,11 @@ export type ExtractResult = {
 
 const EXTRACTORS: Partial<Record<Platform, Extractor>> = {
   instagram: extractInstagram,
+  youtube: extractYouTube,
   twitter: extractTwitter,
+  facebook: extractFacebook,
   linkedin: extractLinkedIn,
+  threads: extractThreads,
 }
 
 const MAX_ITEMS = 50
@@ -45,7 +51,8 @@ export async function extractMedia(link: string, signal?: AbortSignal): Promise<
   }
   if (!raw.length) throw new ExtractError('This post has no photos or videos.')
 
-  const slug = postSlug(url)
+  // A YouTube video's id is in the query or the host (youtu.be), not the path.
+  const slug = (platform === 'youtube' ? youtubeVideoId(url) : null) ?? postSlug(platform, url)
   return {
     platform,
     items: raw.slice(0, MAX_ITEMS).map((item, index) => ({
@@ -56,20 +63,35 @@ export async function extractMedia(link: string, signal?: AbortSignal): Promise<
   }
 }
 
-/** A short id for the post, for filenames: the tweet id, IG shortcode, … */
-function postSlug(url: URL): string {
-  const patterns = [
-    /\/status(?:es)?\/(\d+)/, // x.com/user/status/123
-    /\/(?:p|reels?|tv)\/([\w-]+)/, // instagram.com/p/ABC
-    /(?:activity|ugcPost|share)[-:](\d+)/, // linkedin …activity-123 / urn:li:activity:123
-  ]
-  let path = url.pathname
+/**
+ * Where each platform keeps the post's id in its links, for filenames: the
+ * tweet id, the Instagram shortcode, … Matched against the path and query.
+ */
+const SLUG_PATTERNS: Partial<Record<Platform, RegExp[]>> = {
+  instagram: [/\/(?:p|reels?|tv)\/([\w-]+)/],
+  twitter: [/\/status(?:es)?\/(\d+)/],
+  facebook: [
+    /\/videos\/(?:[^/?#]+\/)?(\d+)/, // /<page>/videos/<slug>/<id>
+    /\/reels?\/(\d+)/,
+    /[?&](?:v|fbid|story_fbid)=(\d+)/, // watch?v=, photo?fbid=, permalink.php?story_fbid=
+    /\/photos\/(?:[^/?#]+\/)?(\d+)/,
+    /\/(?:posts|permalink)\/([\w-]{1,24})/, // pfbid… ids run to ~60 characters
+    /\/share\/(?:[vrp]\/)?([\w-]+)/,
+    /^\/([\w-]+)/, // fb.watch/<code>
+  ],
+  linkedin: [/(?:activity|ugcPost|share)[-:](\d+)/], // …activity-123 / urn:li:activity:123
+  threads: [/\/(?:post|t)\/([\w-]+)/],
+}
+
+/** A short id for the post, for filenames, or "post". */
+function postSlug(platform: Platform, url: URL): string {
+  let path = url.pathname + url.search
   try {
     path = decodeURIComponent(path)
   } catch {
     // keep it encoded
   }
-  for (const pattern of patterns) {
+  for (const pattern of SLUG_PATTERNS[platform] ?? []) {
     const match = path.match(pattern)
     if (match) return match[1]
   }

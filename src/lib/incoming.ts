@@ -5,8 +5,9 @@
  *    app opens ./?title=…&text=…&url=…  Apps often put the link inside "text".
  *  - Protocol handler (manifest "protocol_handlers"): a link such as
  *    web+videodl:https://x.com/user/status/123 opens ./?link=web+videodl:…
- *  - An iPhone Shortcut in the share sheet opens ./?link=<the post's link>,
- *    unencoded, so the post link's own "?…&…" follows "link=".
+ *  - The iPhone Shortcut in the share sheet opens ./?link=<the post's link>,
+ *    URL-encoded. A hand-made one may leave it unencoded, with the post
+ *    link's own "?…&…" after "link=", so everything after "link=" is read.
  */
 export function takeIncomingLink(): string | null {
   const { search } = window.location

@@ -64,7 +64,7 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
     label: 'YouTube',
     Icon: YouTubeIcon,
     hint: 'Videos and Shorts',
-    owns: on('youtube.com', 'youtu.be'),
+    owns: on('youtube.com', 'youtu.be', 'youtube-nocookie.com'),
   },
   twitter: {
     label: 'X',

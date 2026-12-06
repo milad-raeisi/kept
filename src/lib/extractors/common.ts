@@ -8,6 +8,13 @@ export type RawItem = {
   width: number | null
   height: number | null
   ext: string
+  /**
+   * For CDN links that only work for the IP address that asked for them
+   * (YouTube's): a path on the relay, such as "/youtube?v=…", where the relay
+   * asks again itself and serves the file. The browser can still play `url`,
+   * but can't read its bytes, so saving and sharing go through this path.
+   */
+  relayPath?: string
 }
 
 export type Extractor = (url: URL, signal?: AbortSignal) => Promise<RawItem[]>

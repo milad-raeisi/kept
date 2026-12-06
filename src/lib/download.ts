@@ -1,5 +1,5 @@
 import type { MediaItem } from './extract'
-import { relayMediaUrl } from './relay'
+import { relayFileUrl } from './relay'
 
 const MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -18,7 +18,7 @@ const MIME_TYPES: Record<string, string> = {
 const files = new Map<string, Promise<File>>()
 
 /**
- * The file itself, under its clean name. The platforms' CDNs let other sites
+ * The file itself, under its clean name. Most platforms' CDNs let other sites
  * read their files; when one doesn't, the relay fetches it.
  */
 export function loadFile(item: MediaItem): Promise<File> {
@@ -38,7 +38,10 @@ export function forgetFiles(items: MediaItem[]) {
 
 async function fetchFile(item: MediaItem): Promise<File> {
   const type = MIME_TYPES[item.ext] ?? (item.type === 'video' ? 'video/mp4' : 'image/jpeg')
-  const sources = [item.url, relayMediaUrl(item.url)].filter((source): source is string => Boolean(source))
+  // A file with a relay path can't be read here, so don't try.
+  const sources = [item.relayPath ? null : item.url, relayFileUrl(item)].filter((source): source is string =>
+    Boolean(source),
+  )
   let failure: unknown = new Error('No source for this file.')
   for (const source of sources) {
     try {
@@ -54,7 +57,8 @@ async function fetchFile(item: MediaItem): Promise<File> {
 
 /**
  * Saves one file to the device. If it can't be fetched here, the relay
- * serves it as a download; without a relay, it opens in a new tab.
+ * serves it as a download; failing that, it opens in a new tab, where the
+ * platform either downloads it or plays it with its own save option.
  */
 export async function saveItem(item: MediaItem): Promise<void> {
   try {
@@ -62,7 +66,8 @@ export async function saveItem(item: MediaItem): Promise<void> {
     clickLink(href, item.filename)
     setTimeout(() => URL.revokeObjectURL(href), 60_000)
   } catch {
-    const viaRelay = relayMediaUrl(item.url, item.filename)
+    // loadFile already tried a relay path, so don't send people to its error page.
+    const viaRelay = item.relayPath ? null : relayFileUrl(item, item.filename)
     if (viaRelay) clickLink(viaRelay, item.filename)
     else window.open(item.url, '_blank', 'noopener,noreferrer')
   }

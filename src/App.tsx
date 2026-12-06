@@ -57,8 +57,8 @@ export default function App() {
     setMood('busy')
 
     try {
-      const { items } = await extractMedia(link, controller.signal)
-      setState({ status: 'done', items, autoSave })
+      const { platform, items } = await extractMedia(link, controller.signal)
+      setState({ status: 'done', platform, items, autoSave })
       setMood('done')
     } catch (error) {
       if (controller.signal.aborted) return

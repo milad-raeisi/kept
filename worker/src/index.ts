@@ -21,9 +21,9 @@ const BROWSER_HEADERS = {
 }
 
 /** Pages the app may read. */
-const PAGE_HOSTS = ['instagram.com', 'linkedin.com', 'cdn.syndication.twimg.com']
+const PAGE_HOSTS = ['instagram.com', 'linkedin.com', 'cdn.syndication.twimg.com', 'facebook.com', 'fb.watch', 'threads.com']
 /** CDNs the app may download files from. */
-const MEDIA_HOSTS = ['cdninstagram.com', 'fbcdn.net', 'licdn.com', 'twimg.com']
+const MEDIA_HOSTS = ['cdninstagram.com', 'fbcdn.net', 'licdn.com', 'twimg.com', 'googlevideo.com']
 
 const PASS_THROUGH = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']
 
@@ -106,6 +106,49 @@ async function relayMedia(request: Request, target: URL, filename: string | null
   return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: out })
 }
 
+/** YouTube's Android app. Its file links need no proof-of-origin token. */
+const YOUTUBE_CLIENT = {
+  clientName: 'ANDROID',
+  clientVersion: '20.10.38',
+  osName: 'Android',
+  osVersion: '11',
+  userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+  hl: 'en',
+}
+
+type YouTubePlayer = {
+  playabilityStatus?: { status?: string; reason?: string }
+  streamingData?: { formats?: { itag?: number; url?: string }[] }
+}
+
+/**
+ * A YouTube video's one file with sound (360p, itag 18). YouTube's file links
+ * only work for the IP that asked for them, so the worker asks and downloads
+ * in the same request.
+ */
+async function relayYouTube(request: Request, videoId: string, filename: string | null, cors: Record<string, string>) {
+  // YouTube leaves this file out of some answers at random.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const answer = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': YOUTUBE_CLIENT.userAgent,
+        'X-YouTube-Client-Name': '3',
+        'X-YouTube-Client-Version': YOUTUBE_CLIENT.clientVersion,
+      },
+      body: JSON.stringify({ videoId, contentCheckOk: true, racyCheckOk: true, context: { client: YOUTUBE_CLIENT } }),
+    })
+    if (!answer.ok) return reply(answer.status === 429 ? 429 : 502, `YouTube answered ${answer.status}.`, cors)
+    const player = (await answer.json().catch(() => null)) as YouTubePlayer | null
+    const playability = player?.playabilityStatus
+    if (playability?.status !== 'OK') return reply(403, playability?.reason ?? 'YouTube will not play this video.', cors)
+    const file = player?.streamingData?.formats?.find((format) => format.itag === 18 && format.url)
+    if (file?.url) return relayMedia(request, new URL(file.url), filename, cors)
+  }
+  return reply(502, 'YouTube did not offer a file with sound.', cors)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -124,6 +167,12 @@ export default {
         if (!cors['Access-Control-Allow-Origin']) return reply(403, 'Origin not allowed.')
         if (!target || !hostAllowed(target, PAGE_HOSTS)) return reply(400, 'That host is not allowed.', cors)
         return await relayPage(target, cors)
+      }
+      if (url.pathname === '/youtube') {
+        if (!cors['Access-Control-Allow-Origin']) return reply(403, 'Origin not allowed.')
+        const videoId = url.searchParams.get('v') ?? ''
+        if (!/^[\w-]{11}$/.test(videoId)) return reply(400, 'Not a YouTube video id.', cors)
+        return await relayYouTube(request, videoId, url.searchParams.get('filename'), cors)
       }
       if (url.pathname === '/media') {
         if (!target || !hostAllowed(target, MEDIA_HOSTS)) return reply(400, 'That host is not allowed.', cors)
