@@ -80,11 +80,15 @@ jobs:
 
       - run: npm test
 
+      # Where Pages serves the site: "" on a custom domain (https://kept.sbc.om),
+      # "/<repo>" on https://<owner>.github.io/<repo>/.
+      - id: pages
+        uses: actions/configure-pages@v6.0.0
+
       - name: Build
         run: npm run build
         env:
-          # Pages serves the site at https://<owner>.github.io/<repo>/
-          BASE_PATH: /${{ github.event.repository.name }}/
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
           # The Worker deployed above, or a repository variable named
           # RELAY_URL if the relay runs somewhere else.
           VITE_RELAY_URL: ${{ needs.relay.outputs.url || vars.RELAY_URL }}

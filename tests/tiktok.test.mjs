@@ -90,6 +90,7 @@ test('a shared video link returns the sharpest H.264 file, not the watermarked d
     height: 1280,
     ext: 'mp4',
     relayPath: `/tiktok?id=${id}&key=v15044_h264_1280p_2361825`,
+    relayOnly: true,
   }])
 })
 

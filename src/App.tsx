@@ -144,7 +144,7 @@ export default function App() {
       <footer className="mx-auto flex w-full max-w-5xl flex-col items-center justify-between gap-2 px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:px-8">
         <span>Public posts only. Files go from the platform straight to you.</span>
         <a
-          href="https://github.com/milad-raeisi/video-dl"
+          href="https://github.com/milad-raeisi/kept"
           target="_blank"
           rel="noreferrer"
           className="rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"

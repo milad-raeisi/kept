@@ -7,4 +7,4 @@ workers_dev = true
 
 [vars]
 # Pages allowed to use the relay (comma-separated). Add yours if you fork.
-ALLOWED_ORIGINS = "https://milad-raeisi.github.io,http://localhost:5173,http://localhost:4173"
+ALLOWED_ORIGINS = "https://kept.sbc.om,https://milad-raeisi.github.io,http://localhost:5173,http://localhost:4173"

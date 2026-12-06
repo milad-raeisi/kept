@@ -1,10 +1,8 @@
 # Kept
 
-Paste a link to a post and save or share every photo and video in it. Links from Instagram, YouTube, X (Twitter), Facebook, LinkedIn, Threads, Pinterest, Reddit and Bluesky work; the app works out which site a link is from. You can install it as an app, share posts to it from other apps (on an iPhone, through a Shortcut), and open `web+kept:` links with it.
+Paste a link to a post and save or share every photo and video in it. Links from Instagram, YouTube, X (Twitter), TikTok, Facebook, LinkedIn, Threads, Pinterest, Reddit and Bluesky work; the app works out which site a link is from. You can install it as an app, share posts to it from other apps (on an iPhone, through a Shortcut), and open `web+kept:` links with it.
 
-**Live:** https://milad-raeisi.github.io/video-dl/
-
-The app was called video-dl at first; the repository and its address keep that name.
+**Live:** https://kept.sbc.om/
 
 Built with Vite, React, Tailwind, shadcn/ui, [animate-ui](https://animate-ui.com) and [Three.js](https://threejs.org) (the animated logo).
 
@@ -16,13 +14,14 @@ Most platforms don't let other websites read their pages or files (the browser b
 
 - fetches only from the platforms below, and only for this site;
 - stores nothing;
-- for YouTube, asks YouTube for the file itself, because YouTube's file links only work for the internet address that asked for them.
+- for YouTube and TikTok, asks for the file itself, because their file links only work for whoever asked for them: YouTube's for the same internet address, TikTok's with the cookie that the post's page set.
 
 | Platform  | Post read from                                              | Files saved from                     | Quality                                   |
 | --------- | ----------------------------------------------------------- | ------------------------------------ | ----------------------------------------- |
 | X         | api.fxtwitter.com, or X's embed API via the relay           | X's servers, directly                | original                                  |
 | Instagram | the public embed or post page, via the relay                | Instagram's servers, or the relay    | original                                  |
 | YouTube   | YouTube's player API, from the browser                      | the relay                            | 360p, the most YouTube gives in one file  |
+| TikTok    | the post page, via the relay                                | photos directly; videos via the relay | no watermark; videos in the best H.264 file |
 | Facebook  | the post page, via the relay                                | Facebook's servers, directly         | photos original, videos 720p              |
 | LinkedIn  | the post page, via the relay                                | LinkedIn's servers, directly         | as LinkedIn serves it                     |
 | Threads   | the post page or its embed, via the relay                   | Threads' servers, directly           | photos original, videos 720p              |
@@ -44,7 +43,7 @@ Every push to `main` runs [.github/workflows/deploy.yml](.github/workflows/deplo
 
 ### One-time setup
 
-GitHub Pages is already set to deploy from GitHub Actions (Settings → Pages → Source: GitHub Actions).
+GitHub Pages is already set to deploy from GitHub Actions (Settings → Pages → Source: GitHub Actions), with the custom domain `kept.sbc.om`. The build asks Pages where the site lives, so it also works without a custom domain, at `https://<owner>.github.io/<repo>/`. Turn on **Enforce HTTPS** there once GitHub has issued the domain's certificate: installing the app, sharing files and the share menu only work over HTTPS.
 
 To turn on the relay, on Cloudflare's free plan (100,000 requests a day):
 
@@ -56,7 +55,7 @@ To turn on the relay, on Cloudflare's free plan (100,000 requests a day):
    - `CLOUDFLARE_ACCOUNT_ID`: the account ID
 5. Open **Actions → Deploy → Run workflow**, or push any commit.
 
-The relay only answers requests from the origins in `ALLOWED_ORIGINS` in [worker/wrangler.toml](worker/wrangler.toml). In a fork, put your own `https://<user>.github.io` there.
+The relay only answers requests from the origins in `ALLOWED_ORIGINS` in [worker/wrangler.toml](worker/wrangler.toml). In a fork, put your own site's origin there, such as `https://<user>.github.io` or your custom domain.
 
 If you host the relay somewhere else, set its address as a repository **variable** named `RELAY_URL` instead of adding the secrets.
 
@@ -70,7 +69,7 @@ Open the site, then:
 
 **Sharing a post to the app:** after installing on Android or ChromeOS, tap **Share** on a post in YouTube, Instagram, X or any other app and pick **Kept**. The app opens, finds the files and saves them.
 
-**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the Kept shortcut](https://www.icloud.com/shortcuts/68d0083de71641d799e56fea58415a86), then tap **Share** on a post, scroll down and pick **Kept**. The shortcut takes the first link in what was shared, URL-encodes it and opens `https://milad-raeisi.github.io/video-dl/?link=<the link>` in Safari, which fetches and saves the post. Run on its own, it uses the link you copied. To make your own (for a fork), build those same steps: Get URLs from Input → Get Item from List → URL Encode → Open URLs, with **Show in Share Sheet** turned on.
+**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the Kept shortcut](https://www.icloud.com/shortcuts/68d0083de71641d799e56fea58415a86), then tap **Share** on a post, scroll down and pick **Kept**. The shortcut takes the first link in what was shared, URL-encodes it and opens `https://kept.sbc.om/?link=<the link>` in Safari, which fetches and saves the post. Run on its own, it uses the link you copied. To make your own (for a fork), build those same steps: Get URLs from Input → Get Item from List → URL Encode → Open URLs, with **Show in Share Sheet** turned on.
 
 You can also copy a link and paste it into the app; pasting into the empty box fetches the post right away.
 
@@ -83,7 +82,7 @@ web+kept:https://x.com/user/status/1234567890
 The first time, the browser asks whether Kept may open these links. Any page can link to the app this way, as can an `?link=` address:
 
 ```
-https://milad-raeisi.github.io/video-dl/?link=https%3A%2F%2Fx.com%2Fuser%2Fstatus%2F1234567890
+https://kept.sbc.om/?link=https%3A%2F%2Fx.com%2Fuser%2Fstatus%2F1234567890
 ```
 
 | Feature           | Where it works                                     |
@@ -108,8 +107,8 @@ npm test      # the extractors' tests, offline
 The service worker, and so installing, only works in a production build:
 
 ```sh
-VITE_RELAY_URL=http://localhost:8787 BASE_PATH=/video-dl/ npm run build
-BASE_PATH=/video-dl/ npm run preview   # http://localhost:4173/video-dl/
+VITE_RELAY_URL=http://localhost:8787 npm run build
+npm run preview   # http://localhost:4173
 npx wrangler dev --config worker/wrangler.toml --port 8787   # in a second terminal
 ```
 

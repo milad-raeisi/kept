@@ -66,8 +66,10 @@ export async function saveItem(item: MediaItem): Promise<void> {
     clickLink(href, item.filename)
     setTimeout(() => URL.revokeObjectURL(href), 60_000)
   } catch {
-    // loadFile already tried a relay path, so don't send people to its error page.
-    const viaRelay = item.relayPath ? null : relayFileUrl(item, item.filename)
+    // Let the browser download it from the relay itself. A file with a relay
+    // path already failed that way above, unless its own link is no use
+    // anywhere else (TikTok's), in which case this is a second try.
+    const viaRelay = !item.relayPath || item.relayOnly ? relayFileUrl(item, item.filename) : null
     if (viaRelay) clickLink(viaRelay, item.filename)
     else window.open(item.url, '_blank', 'noopener,noreferrer')
   }

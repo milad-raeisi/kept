@@ -25,8 +25,9 @@ export function MediaCard({ item, index, canShare, natural = false }: MediaCardP
   const sharing = useShare([item])
 
   // If the CDN refuses to show the file here, show it through the relay.
-  const [src, setSrc] = useState(isVideo ? item.url : (item.preview ?? item.url))
+  // Some never show outside their platform, so go to the relay straight away.
   const fallback = isVideo ? relayFileUrl(item) : relayMediaUrl(item.preview ?? item.url)
+  const [src, setSrc] = useState(isVideo ? ((item.relayOnly && fallback) || item.url) : (item.preview ?? item.url))
   const useFallback = () => {
     if (fallback && src !== fallback) setSrc(fallback)
   }

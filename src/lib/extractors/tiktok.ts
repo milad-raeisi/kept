@@ -158,6 +158,8 @@ function toVideo(video: TikTokVideo, id: string): RawItem | null {
     height: toNumber(file?.Height) ?? toNumber(video.height),
     ext: 'mp4',
     relayPath: `/tiktok?${params}`,
+    // The file links need the cookie TikTok's page set, so even playing goes through the relay.
+    relayOnly: true,
   }
 }
 
