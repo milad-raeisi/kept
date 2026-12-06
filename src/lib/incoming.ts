@@ -6,11 +6,15 @@
  *  - Protocol handler (manifest "protocol_handlers"): a link such as
  *    web+kept:https://x.com/user/status/123 opens ./?link=web+kept:…
  *    (web+videodl: is the scheme from before the app was renamed.)
- *  - The iPhone Shortcut in the share sheet opens ./?link=<the post's link>,
- *    URL-encoded. A hand-made one may leave it unencoded, with the post
- *    link's own "?…&…" after "link=", so everything after "link=" is read.
+ *  - The iPhone Shortcut in the share sheet opens ./?link=<whatever was
+ *    shared>, URL-encoded: a link, or text with a link somewhere in it. A
+ *    hand-made one may leave it unencoded, with the post link's own "?…&…"
+ *    after "link=", so everything after "link=" is read.
+ *
+ * Returns null when nothing was sent, and { link: null } when something was
+ * sent but had no link in it.
  */
-export function takeIncomingLink(): string | null {
+export function takeIncomingLink(): { link: string | null } | null {
   const { search } = window.location
   const params = new URLSearchParams(search)
   // Everything after "link=", which URLSearchParams would cut at the first "&".
@@ -23,9 +27,9 @@ export function takeIncomingLink(): string | null {
 
   for (const value of values) {
     const link = value && findLink(value)
-    if (link) return link
+    if (link) return { link }
   }
-  return null
+  return { link: null }
 }
 
 function findLink(value: string): string | null {

@@ -13,7 +13,7 @@ const isIOS = () =>
  * "Kept" and opens this site at ?link=<the shared post's link>, which
  * fetches the post and saves it (see src/lib/incoming.ts and the README).
  */
-const SHORTCUT_LINK = 'https://www.icloud.com/shortcuts/68d0083de71641d799e56fea58415a86'
+const SHORTCUT_LINK = 'https://www.icloud.com/shortcuts/4bde3db0690e4c188cfc43e5af164826'
 
 /**
  * How to get Kept into the phone's share menu. Android lists installed

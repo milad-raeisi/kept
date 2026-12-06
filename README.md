@@ -69,7 +69,7 @@ Open the site, then:
 
 **Sharing a post to the app:** after installing on Android or ChromeOS, tap **Share** on a post in YouTube, Instagram, X or any other app and pick **Kept**. The app opens, finds the files and saves them.
 
-**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the Kept shortcut](https://www.icloud.com/shortcuts/68d0083de71641d799e56fea58415a86), then tap **Share** on a post, scroll down and pick **Kept**. The shortcut takes the first link in what was shared, URL-encodes it and opens `https://kept.sbc.om/?link=<the link>` in Safari, which fetches and saves the post. Run on its own, it uses the link you copied. To make your own (for a fork), build those same steps: Get URLs from Input → Get Item from List → URL Encode → Open URLs, with **Show in Share Sheet** turned on.
+**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the Kept shortcut](https://www.icloud.com/shortcuts/4bde3db0690e4c188cfc43e5af164826), then tap **Share** on a post, scroll down and pick **Kept**. The shortcut URL-encodes whatever was shared and opens `https://kept.sbc.om/?link=<what was shared>` in Safari; the site picks the post's link out of it, then fetches and saves the post. Run on its own, it uses what you copied. To make your own (for a fork), build those same steps: URL Encode (Shortcut Input) → URL (`https://<your site>/?link=` followed by the URL Encoded Text) → Open URLs, with **Show in Share Sheet** turned on and URLs and Text as the accepted input.
 
 You can also copy a link and paste it into the app; pasting into the empty box fetches the post right away.
 

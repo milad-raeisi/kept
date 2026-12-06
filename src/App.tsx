@@ -21,18 +21,24 @@ const FEATURES = [
 // Opened from the home screen: already installed, so no need for the setup guide.
 const installed = matchMedia('(display-mode: standalone)').matches
 
+// A post shared to the installed app or the iPhone Shortcut, or opened via
+// web+kept:. Read once, as the page loads.
+const incoming = takeIncomingLink()
+
 export default function App() {
   const [url, setUrl] = useState('')
-  const [state, setState] = useState<PanelState>({ status: 'idle' })
-  const [mood, setMood] = useState<LogoMood>('idle')
+  const [state, setState] = useState<PanelState>(() =>
+    incoming && !incoming.link
+      ? { status: 'error', message: "What you shared had no link in it. Copy the post's link and paste it here." }
+      : { status: 'idle' },
+  )
+  const [mood, setMood] = useState<LogoMood>(incoming && !incoming.link ? 'error' : 'idle')
   const request = useRef<AbortController | null>(null)
   const install = useInstallPrompt()
 
-  // A link shared to the installed app, or opened via web+kept:
-  // fetch it and save the files straight away.
+  // Fetch a link that came with the page and save the files straight away.
   useEffect(() => {
-    const link = takeIncomingLink()
-    if (link) void fetchMedia(link, true)
+    if (incoming?.link) void fetchMedia(incoming.link, true)
     // Only on launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
