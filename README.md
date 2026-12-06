@@ -1,28 +1,36 @@
 # video-dl
 
-Paste a link to an Instagram, X (Twitter) or LinkedIn post and download every photo and video in it. You can install it as an app, share posts to it from other apps, and open `web+videodl:` links with it.
+Paste a link to a post and save or share every photo and video in it. Links from Instagram, YouTube, X (Twitter), Facebook, LinkedIn, Threads, Pinterest, Reddit and Bluesky work; the app works out which site a link is from. You can install it as an app, share posts to it from other apps (on an iPhone, through a Shortcut), and open `web+videodl:` links with it.
 
 **Live:** https://milad-raeisi.github.io/video-dl/
 
-Built with Vite, React, Tailwind, shadcn/ui and [animate-ui](https://animate-ui.com).
+Built with Vite, React, Tailwind, shadcn/ui, [animate-ui](https://animate-ui.com) and [Three.js](https://threejs.org) (the animated logo).
 
 ## How it works
 
-The app runs in your browser. It reads the post, finds the files, and downloads them straight from the platform's servers. Nothing passes through a server of ours except the post page for Instagram and LinkedIn.
+The app runs in your browser. It reads the post, finds the files, and loads them straight from the platform's servers wherever the platform allows it.
 
-Instagram and LinkedIn don't let other websites read their pages (the browser blocks it, by the rule called CORS). For those two, the app asks a small [Cloudflare Worker](worker/src/index.ts), the "relay", to fetch the public post page and hand it back. The relay:
+Most platforms don't let other websites read their pages or files (the browser blocks it, by the rule called CORS). For those, the app asks a small [Cloudflare Worker](worker/src/index.ts), the "relay", to fetch the public page or file and hand it back. The relay:
 
-- fetches only Instagram, LinkedIn and X addresses, and only for this site;
+- fetches only from the platforms below, and only for this site;
 - stores nothing;
-- streams the few Instagram videos the browser can't load directly.
+- for YouTube, asks YouTube for the file itself, because YouTube's file links only work for the internet address that asked for them.
 
-| Platform  | Post read from                                   | Files downloaded from               |
-| --------- | ------------------------------------------------ | ----------------------------------- |
-| X         | api.fxtwitter.com, or X's embed API via the relay | X's servers, directly               |
-| Instagram | Instagram's public embed or post page via the relay | Instagram's servers, or the relay   |
-| LinkedIn  | the relay                                        | LinkedIn's servers, directly        |
+| Platform  | Post read from                                              | Files saved from                     | Quality                                   |
+| --------- | ----------------------------------------------------------- | ------------------------------------ | ----------------------------------------- |
+| X         | api.fxtwitter.com, or X's embed API via the relay           | X's servers, directly                | original                                  |
+| Instagram | the public embed or post page, via the relay                | Instagram's servers, or the relay    | original                                  |
+| YouTube   | YouTube's player API, from the browser                      | the relay                            | 360p, the most YouTube gives in one file  |
+| Facebook  | the post page, via the relay                                | Facebook's servers, directly         | photos original, videos 720p              |
+| LinkedIn  | the post page, via the relay                                | LinkedIn's servers, directly         | as LinkedIn serves it                     |
+| Threads   | the post page or its embed, via the relay                   | Threads' servers, directly           | photos original, videos 720p              |
+| Pinterest | Pinterest's widget API; the pin page via the relay          | the relay                            | photos original, videos 720p              |
+| Reddit    | Reddit's embed page, via the relay                          | Reddit's servers, or the relay       | original, videos up to 1080p with sound   |
+| Bluesky   | Bluesky's public API, from the browser                      | the account's own server, directly   | original uploads                          |
 
-X works without the relay. Instagram and LinkedIn need it.
+Without the relay, X and Bluesky work fully, and YouTube finds and plays videos but opens them in a new tab to save. The rest need the relay.
+
+YouTube's player API refuses requests from other websites but accepts ones with no origin, so the app sends that one request from a hidden, sandboxed frame.
 
 ## Deploying
 
@@ -58,7 +66,11 @@ Open the site, then:
 - **Android:** in Chrome's menu, tap **Install app** (or **Add to Home screen**).
 - **iPhone and iPad:** in Safari, tap Share → **Add to Home Screen**.
 
-**Sharing a post to the app:** after installing on Android or ChromeOS, tap **Share** on a post in Instagram, X or LinkedIn and pick **video-dl**. The app opens, finds the files and saves them. iOS doesn't let web apps receive shares. There, copy the link and paste it into the app; pasting into the empty box fetches the post right away.
+**Sharing a post to the app:** after installing on Android or ChromeOS, tap **Share** on a post in YouTube, Instagram, X or any other app and pick **video-dl**. The app opens, finds the files and saves them.
+
+**iPhone and iPad:** iOS doesn't let web apps receive shares, so a Shortcut stands in. Add [the video-dl shortcut](https://www.icloud.com/shortcuts/f5e87a681ed54fa8b4ca710d732363b3), then tap **Share** on a post, scroll down and pick **video-dl**. The shortcut takes the first link in what was shared, URL-encodes it and opens `https://milad-raeisi.github.io/video-dl/?link=<the link>` in Safari, which fetches and saves the post. Run on its own, it uses the link you copied. To make your own (for a fork), build those same steps: Get URLs from Input → Get Item from List → URL Encode → Open URLs, with **Show in Share Sheet** turned on.
+
+You can also copy a link and paste it into the app; pasting into the empty box fetches the post right away.
 
 **`web+videodl:` links:** after installing on a computer, the app opens links like this one and downloads the post:
 
@@ -75,7 +87,7 @@ https://milad-raeisi.github.io/video-dl/?link=https%3A%2F%2Fx.com%2Fuser%2Fstatu
 | Feature           | Where it works                                     |
 | ----------------- | -------------------------------------------------- |
 | Install           | Chrome, Edge, Samsung Internet; Safari on iOS/macOS |
-| Share to the app  | Chrome and Edge on Android; ChromeOS               |
+| Share to the app  | Chrome and Edge on Android; ChromeOS; iPhone and iPad through the Shortcut |
 | `web+videodl:`    | Installed app in Chrome or Edge on a computer      |
 | Works offline     | The app opens offline; posts need a connection     |
 
@@ -86,6 +98,7 @@ You need Node 22.18 or later.
 ```sh
 npm install
 npm run dev   # app: http://localhost:5173, relay: http://localhost:8787
+npm test      # the extractors' tests, offline
 ```
 
 `npm run dev` runs Vite and the relay (`wrangler dev`) together. [.env.development](.env.development) points the app at the local relay.
@@ -103,16 +116,22 @@ npx wrangler dev --config worker/wrangler.toml --port 8787   # in a second termi
 | Path                                         | What it does                                       |
 | -------------------------------------------- | -------------------------------------------------- |
 | [src/lib/extractors/](src/lib/extractors/)   | Finds the files in a post, one file per platform   |
+| [src/lib/platforms.ts](src/lib/platforms.ts) | The supported sites, and which one a link is from  |
 | [src/lib/extract.ts](src/lib/extract.ts)     | Picks the extractor and names the files            |
-| [src/lib/download.ts](src/lib/download.ts)   | Saves files to the device                          |
+| [src/lib/download.ts](src/lib/download.ts)   | Saves files to the device, and shares them         |
 | [src/lib/incoming.ts](src/lib/incoming.ts)   | Reads shared links and `web+videodl:` links        |
 | [public/manifest.webmanifest](public/manifest.webmanifest), [public/sw.js](public/sw.js) | Install, share target, protocol handler, offline |
+| [src/lib/logo-scene.ts](src/lib/logo-scene.ts) | The animated 3D logo (Three.js, loaded after the page) |
+| [src/components/share-setup.tsx](src/components/share-setup.tsx) | The share-menu guide and the iPhone Shortcut link |
 | [worker/](worker/)                           | The relay                                          |
+| [tests/](tests/)                             | One test file per extractor; `npm test` runs them  |
 
 ## Limits
 
 - Public posts only. Private accounts and posts behind a login can't be read.
-- Instagram and LinkedIn sometimes turn away requests from cloud servers, or slow them down after many in a row. The app says so; try again later.
+- The platforms sometimes turn away requests from cloud servers like the relay's, or slow them down after many in a row. The app says so; try again later.
+- YouTube gives at most 360p in a single file with sound, and Facebook, Threads and Pinterest at most 720p. Higher qualities only come as separate picture and sound streams.
+- YouTube's and Reddit's file links expire after a few hours. Fetch the post again to get fresh ones.
 - X posts are read through [fxtwitter](https://github.com/FixTweet/FxTwitter), a free third-party service.
 - The platforms change their pages often. When one does, its extractor in `src/lib/extractors/` needs an update.
 - Only download what you have the right to.

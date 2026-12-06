@@ -4,9 +4,9 @@ import { MESSAGES, imageExt, toNumber, type Extractor, type RawItem } from './co
 /**
  * Reddit refuses logged-out reads of its .json API and puts a script challenge
  * in front of its pages, but the embed pages it serves to other sites
- * (embed.reddit.com) answer normally. They are read through the relay. Reddit's
- * file hosts (i.redd.it, v.redd.it, packaged-media.redd.it) allow other sites,
- * so the files themselves download straight from the browser.
+ * (embed.reddit.com) answer normally. They are read through the relay.
+ * v.redd.it allows any site; i.redd.it and packaged-media.redd.it only allow
+ * Reddit and localhost, so a deployed app downloads those through the relay.
  */
 export const extractReddit: Extractor = async (url, signal) => {
   // A photo's own address, or Reddit's photo viewer (reddit.com/media?url=…).

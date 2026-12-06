@@ -13,7 +13,7 @@ export type RelayedPage = { status: number; finalUrl: string; text: string }
 export async function fetchPage(url: string, signal?: AbortSignal): Promise<RelayedPage> {
   if (!RELAY_URL) {
     throw new ExtractError(
-      'Links from this site need the relay, which is not set up yet. X links work without it.',
+      'Links from this site need the relay, which is not set up yet. X, YouTube and Bluesky links work without it.',
     )
   }
   let response: Response

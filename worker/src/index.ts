@@ -1,12 +1,13 @@
 /**
  * video-dl relay: a tiny Cloudflare Worker.
  *
- * Instagram and LinkedIn don't let a web page on another site read their
- * pages (no CORS headers), so the app asks this worker to fetch them. All the
+ * Most platforms don't let a web page on another site read their pages or
+ * files (no CORS headers), so the app asks this worker to fetch them. All the
  * parsing happens in the browser; the worker only relays.
  *
- *   GET /page?url=…              a post page on instagram.com or linkedin.com
- *   GET /media?url=…&filename=…  a photo/video file from those platforms' CDNs
+ *   GET /page?url=…              a post page on one of PAGE_HOSTS
+ *   GET /media?url=…&filename=…  a photo/video file from one of MEDIA_HOSTS
+ *   GET /youtube?v=…&filename=…  a YouTube video's file (see relayYouTube)
  *
  * It is not an open proxy: only the hosts below are allowed, and /page only
  * answers the app's own origins (ALLOWED_ORIGINS in wrangler.toml).
@@ -21,9 +22,29 @@ const BROWSER_HEADERS = {
 }
 
 /** Pages the app may read. */
-const PAGE_HOSTS = ['instagram.com', 'linkedin.com', 'cdn.syndication.twimg.com', 'facebook.com', 'fb.watch', 'threads.com']
+const PAGE_HOSTS = [
+  'instagram.com',
+  'linkedin.com',
+  'cdn.syndication.twimg.com',
+  'facebook.com',
+  'fb.watch',
+  'threads.com',
+  'pinterest.com', // www., api. (pin.it redirects through it)
+  'pin.it',
+  'reddit.com', // www. and embed.
+]
 /** CDNs the app may download files from. */
-const MEDIA_HOSTS = ['cdninstagram.com', 'fbcdn.net', 'licdn.com', 'twimg.com', 'googlevideo.com']
+const MEDIA_HOSTS = [
+  'cdninstagram.com',
+  'fbcdn.net',
+  'licdn.com',
+  'twimg.com',
+  'googlevideo.com',
+  'pinimg.com',
+  'redd.it', // i., v., packaged-media., preview.
+  'bsky.app', // cdn., when an account's own server can't be found
+  'bsky.network', // the servers Bluesky hosts accounts on
+]
 
 const PASS_THROUGH = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']
 

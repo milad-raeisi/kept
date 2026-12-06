@@ -1,4 +1,4 @@
-# The relay that lets the app read Instagram and LinkedIn pages.
+# The relay that lets the app read pages and files from sites that block other sites.
 # Deployed by .github/workflows/deploy.yml; run locally with `npm run dev`.
 name = "video-dl-relay"
 main = "src/index.ts"

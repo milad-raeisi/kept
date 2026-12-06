@@ -1,6 +1,9 @@
+import { extractBluesky } from './extractors/bluesky'
 import { extractFacebook } from './extractors/facebook'
 import { extractInstagram } from './extractors/instagram'
 import { extractLinkedIn } from './extractors/linkedin'
+import { extractPinterest } from './extractors/pinterest'
+import { extractReddit } from './extractors/reddit'
 import { extractThreads } from './extractors/threads'
 import { extractTwitter } from './extractors/twitter'
 import { extractYouTube, youtubeVideoId } from './extractors/youtube'
@@ -27,6 +30,9 @@ const EXTRACTORS: Partial<Record<Platform, Extractor>> = {
   facebook: extractFacebook,
   linkedin: extractLinkedIn,
   threads: extractThreads,
+  pinterest: extractPinterest,
+  reddit: extractReddit,
+  bluesky: extractBluesky,
 }
 
 const MAX_ITEMS = 50
@@ -81,6 +87,15 @@ const SLUG_PATTERNS: Partial<Record<Platform, RegExp[]>> = {
   ],
   linkedin: [/(?:activity|ugcPost|share)[-:](\d+)/], // …activity-123 / urn:li:activity:123
   threads: [/\/(?:post|t)\/([\w-]+)/],
+  pinterest: [
+    /\/pin\/(?:[\w-]*--)?(\d+)/, // /pin/123 or /pin/title--123
+    /^\/([\w-]+)\/?$/, // pin.it/<code>
+  ],
+  reddit: [
+    /\/(?:comments|gallery)\/([a-z0-9]+)/i,
+    /^\/([\w-]+)\/?$/, // redd.it/<id>, v.redd.it/<id>
+  ],
+  bluesky: [/\/post\/([\w.:~-]+)/], // bsky.app/profile/<handle>/post/<rkey>
 }
 
 /** A short id for the post, for filenames, or "post". */
