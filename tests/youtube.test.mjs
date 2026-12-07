@@ -25,10 +25,20 @@ const playable = (formats = [muxed360]) => ({
  * context, and its fetch is the mocked one. `answers` are the player API's
  * replies, in order (the last one repeats).
  */
+/** What the iPhone Studio app client (asked for the separate HD files) is told; by default, nothing. */
+let hdAnswer = null
+const NO_HD = { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in' } }
+
 function mockYouTube(t, ...answers) {
   const requests = []
+  const hdRequests = []
   t.mock.method(globalThis, 'fetch', async (input, init) => {
-    requests.push({ url: String(input), init, body: JSON.parse(init.body) })
+    const body = JSON.parse(init.body)
+    if (body.context.client.clientName === 'IOS_PRODUCER') {
+      hdRequests.push({ url: String(input), init, body })
+      return new Response(JSON.stringify(hdAnswer ?? NO_HD), { headers: { 'Content-Type': 'application/json' } })
+    }
+    requests.push({ url: String(input), init, body })
     const answer = answers[Math.min(requests.length, answers.length) - 1]
     if (answer instanceof Error) throw answer
     if (answer instanceof Response) return answer
@@ -54,8 +64,11 @@ function mockYouTube(t, ...answers) {
       },
     },
   }
-  t.after(() => delete globalThis.document)
-  return { requests, frames }
+  t.after(() => {
+    delete globalThis.document
+    hdAnswer = null
+  })
+  return { requests, frames, hdRequests }
 }
 
 const link = (href) => new URL(href)
@@ -102,9 +115,9 @@ test('a public video gives its one file with sound, named for download, with a r
     // Saving and sharing go through the relay, which asks YouTube itself.
     relayPath: `/youtube?v=${id}`,
   }])
-  assert.equal(frames.length, 1)
-  assert.equal(frames[0].attributes.sandbox, 'allow-scripts')
-  assert.equal(frames[0].removed, true)
+  // One frame per client asked (the Android app, and the iPhone Studio app for HD).
+  assert.equal(frames.length, 2)
+  assert.ok(frames.every((frame) => frame.attributes.sandbox === 'allow-scripts' && frame.removed))
 })
 
 test('the player request is a CORS-simple POST in the Android app context', async (t) => {
@@ -192,4 +205,70 @@ test('cancelling stops the request and removes the frame', async (t) => {
   controller.abort()
   await assert.rejects(pending, { name: 'AbortError' })
   assert.equal(frames[0].removed, true)
+})
+
+const adaptive = (itag, mimeType, fields = {}) => ({ itag, url: stream(itag), mimeType, approxDurationMs: '212000', bitrate: itag * 1000, ...fields })
+const hdPlayer = (videoId = id) => ({
+  playabilityStatus: { status: 'OK' },
+  videoDetails: { videoId, lengthSeconds: '212' },
+  streamingData: {
+    adaptiveFormats: [
+      adaptive(136, 'video/mp4; codecs="avc1.4d401f"', { width: 1280, height: 720 }),
+      adaptive(137, 'video/mp4; codecs="avc1.640028"', { width: 1920, height: 1080 }),
+      adaptive(313, 'video/webm; codecs="vp9"', { width: 3840, height: 2160 }),
+      adaptive(264, 'video/mp4; codecs="avc1.640032"', { width: 2560, height: 1440, type: 'FORMAT_STREAM_TYPE_OTF' }),
+      adaptive(266, 'video/mp4; codecs="avc1.640033"', { width: 3840, height: 2160, approxDurationMs: '9000' }),
+      adaptive(139, 'audio/mp4; codecs="mp4a.40.5"'),
+      adaptive(140, 'audio/mp4; codecs="mp4a.40.2"', { audioTrack: { displayName: 'English original', audioIsDefault: true } }),
+      adaptive(141, 'audio/mp4; codecs="mp4a.40.2"', { audioTrack: { displayName: 'Spanish', audioIsDefault: false } }),
+      adaptive(150, 'audio/mp4; codecs="mp4a.40.2"', { isDrc: true, audioTrack: { displayName: 'English original', audioIsDefault: true } }),
+      { itag: 399, signatureCipher: 's=AB&url=x', mimeType: 'video/mp4; codecs="av01.0.08M.08"', width: 1920, height: 1080 },
+    ],
+  },
+})
+
+test('the sharpest H.264 picture and the original AAC sound are offered, to merge through the relay', async (t) => {
+  hdAnswer = hdPlayer()
+  const { hdRequests } = mockYouTube(t, playable())
+  const [item] = await extractYouTube(link(`https://youtu.be/${id}`))
+  assert.equal(item.url.split('&title=')[0], stream(18))
+  assert.equal(item.relayPath, `/youtube?v=${id}`)
+  // Not the VP9, the live-style (OTF) or the damaged file; the original, unlevelled sound.
+  assert.deepEqual(item.hd, { url: stream(137), relayPath: `/youtube?v=${id}&itag=137`, width: 1920, height: 1080 })
+  assert.deepEqual(item.audio, { url: stream(140), relayPath: `/youtube?v=${id}&itag=140` })
+  assert.equal(hdRequests[0].body.context.client.clientName, 'IOS_PRODUCER')
+  assert.equal(hdRequests[0].body.videoId, id)
+})
+
+test("when the Android app gets the bot check, the separate files are still saved", async (t) => {
+  hdAnswer = hdPlayer()
+  mockYouTube(t, { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: "Sign in to confirm you're not a bot" } })
+  const [item] = await extractYouTube(link(`https://youtu.be/${id}`))
+  assert.equal(item.url.split('&title=')[0], stream(137))
+  assert.equal(item.relayPath, `/youtube?v=${id}&itag=137`)
+  assert.equal(item.hd.relayPath, `/youtube?v=${id}&itag=137`)
+  assert.equal(item.audio.relayPath, `/youtube?v=${id}&itag=140`)
+})
+
+test('separate files are ignored when the answer is about another video, or when they are not sharper', async (t) => {
+  hdAnswer = hdPlayer('xxxxxxxxxxx')
+  mockYouTube(t, playable())
+  const [other] = await extractYouTube(link(`https://youtu.be/${id}`))
+  assert.equal(other.hd, undefined)
+  assert.equal(other.audio, undefined)
+
+  const small = hdPlayer()
+  small.streamingData.adaptiveFormats = small.streamingData.adaptiveFormats.filter((format) => [140].includes(format.itag) || format.height === 360)
+  small.streamingData.adaptiveFormats.push(adaptive(134, 'video/mp4; codecs="avc1.4d401e"', { width: 640, height: 360 }))
+  hdAnswer = small
+  mockYouTube(t, playable())
+  const [same] = await extractYouTube(link(`https://youtu.be/${id}`))
+  assert.equal(same.hd, undefined)
+  assert.equal(same.audio.relayPath, `/youtube?v=${id}&itag=140`)
+})
+
+test('a private video is still refused even if the other client answers', async (t) => {
+  hdAnswer = hdPlayer()
+  mockYouTube(t, { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'This video is private' } })
+  await assert.rejects(extractYouTube(link(`https://youtu.be/${id}`)), /private/)
 })

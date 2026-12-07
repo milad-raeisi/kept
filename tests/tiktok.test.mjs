@@ -202,3 +202,64 @@ test('links that are not a post are refused without asking the relay', async (t)
   }
   assert.deepEqual(requested, [])
 })
+
+const music = (mime) => `https://sf16-ies-music-sg.tiktokcdn.com/obj/tos-alisg-ve-2774/song?mime_type=${mime}`
+const musicCover = 'https://p16-sign-sg.tiktokcdn.com/aweme/720x720/music-cover.jpeg'
+
+test("a slideshow brings its music too, as a sound file named by TikTok's mime type", async (t) => {
+  for (const [mime, ext] of [['audio_mpeg', 'mp3'], ['audio_mp4', 'm4a']]) {
+    const withMusic = { ...slideshow, music: { playUrl: music(mime), coverLarge: musicCover } }
+    mockRelay(t, { [videoPage('annalaura_art', photoId)]: [videoPage('annalaura_art', photoId), found(withMusic)] })
+    const items = await extractTikTok(new URL(`https://www.tiktok.com/@annalaura_art/photo/${photoId}`))
+    assert.deepEqual(items.map((item) => item.type), ['image', 'image', 'image', 'audio'])
+    assert.deepEqual(items.at(-1), { type: 'audio', url: music(mime), preview: musicCover, width: null, height: null, ext })
+  }
+})
+
+const audioTrack = (bitrate) => ({
+  Bitrate: bitrate,
+  UrlList: { MainUrl: file(`media-audio-und-mp4a-${bitrate}`), BackupUrl: file(`backup-audio-${bitrate}`) },
+})
+const nbaWithSound = { ...nbaVideo, video: { ...nbaVideo.video, bitrateAudioInfo: [audioTrack(65455), audioTrack(97256)] } }
+
+/** Pretends to be a browser whose <video> can play HEVC, or not. */
+function browser(t, playsHevc) {
+  const video = { canPlayType: (type) => (playsHevc && type.includes('hvc1') ? 'maybe' : '') }
+  globalThis.document = { createElement: () => video }
+  t.after(() => delete globalThis.document)
+}
+
+test("a video carries TikTok's separate sound track, read through the relay with the page's cookie", async (t) => {
+  browser(t, false)
+  mockRelay(t, { [videoPage()]: [videoPage(), found(nbaWithSound)] })
+  const [item] = await extractTikTok(new URL(videoPage()))
+  assert.equal(item.url, file('h264-1280'))
+  assert.deepEqual(item.audio, { url: file('media-audio-und-mp4a-97256'), relayPath: `/tiktok?id=${id}&audio=1` })
+  // This browser can't play HEVC, so the 1080p picture isn't offered.
+  assert.equal(item.hd, undefined)
+})
+
+test('where HEVC plays, the 1080p HEVC picture is merged with the sound', async (t) => {
+  browser(t, true)
+  mockRelay(t, { [videoPage()]: [videoPage(), found(nbaWithSound)] })
+  const [item] = await extractTikTok(new URL(videoPage()))
+  assert.deepEqual(item.hd, {
+    url: file('h265_hvc1-1920'),
+    relayPath: `/tiktok?id=${id}&key=v15044_h265_hvc1_1920p_2051017`,
+    width: 1080,
+    height: 1920,
+  })
+  // The single file with sound stays the H.264 one: hvc1 files are picture only.
+  assert.equal(item.url, file('h264-1280'))
+})
+
+test('an hvc1 file is never the single file with sound, and www.tiktok.com file links are never used', async (t) => {
+  const pictureOnly = variant('h265_hvc1', 1080, 1920, 2051017)
+  const wwwOnly = { ...variant('bytevc1', 720, 1280, 1175403), PlayAddr: { ...variant('bytevc1', 720, 1280, 1175403).PlayAddr, UrlList: [`https://www.tiktok.com/aweme/v1/play/?item_id=${id}`] } }
+  const odd = { ...video([pictureOnly, wwwOnly]), video: { ...video([]).video, bitrateInfo: [pictureOnly, wwwOnly], PlayAddrStruct: undefined } }
+  mockRelay(t, { [videoPage()]: [videoPage(), found(odd)] })
+  const [item] = await extractTikTok(new URL(videoPage()))
+  // Neither file qualifies, so the post's own play address is used.
+  assert.equal(item.url, file('h264-1280'))
+  assert.equal(item.relayPath, `/tiktok?id=${id}`)
+})

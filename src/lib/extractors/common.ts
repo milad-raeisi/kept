@@ -1,7 +1,15 @@
-/** One photo or video found in a post, before it gets an id and filename. */
+/** A file on the platform's servers, as yt-dlp lists a format: where it is and how to reach it. */
+export type Stream = {
+  url: string
+  /** As on RawItem: a path on the relay that fetches the file, when `url` only works for whoever asked for it. */
+  relayPath?: string
+}
+
+/** One photo, video or sound found in a post, before it gets an id and filename. */
 export type RawItem = {
-  type: 'image' | 'video'
-  /** Direct link to the full-quality file on the platform's CDN. */
+  /** 'audio' is a post's own sound, such as the music of a TikTok slideshow. */
+  type: 'image' | 'video' | 'audio'
+  /** Direct link to the full-quality file on the platform's CDN. For a video, the best single file with sound. */
   url: string
   /** A lighter image for the card, if the platform offers one. */
   preview: string | null
@@ -21,6 +29,18 @@ export type RawItem = {
    * plays `url` (YouTube's play fine; only their bytes can't be read).
    */
   relayOnly?: boolean
+  /**
+   * A video's sound as its own file, when the platform serves it that way
+   * (yt-dlp's "bestaudio"). Saving the sound uses it; without it, the sound
+   * is copied out of the video file.
+   */
+  audio?: Stream
+  /**
+   * A sharper picture-only file than `url` (yt-dlp's "bestvideo"). Saving
+   * merges it with `audio` into one MP4; `url` still plays in the card and is
+   * saved instead if merging fails. Ignored without `audio`.
+   */
+  hd?: Stream & { width: number | null; height: number | null }
 }
 
 export type Extractor = (url: URL, signal?: AbortSignal) => Promise<RawItem[]>
@@ -37,6 +57,60 @@ const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'avif']
 export function imageExt(url: string): string {
   const ext = new URL(url).pathname.split('.').pop()?.toLowerCase() ?? ''
   return IMAGE_EXTS.has(ext) ? ext : 'jpg'
+}
+
+/** One picture or sound file a DASH manifest lists. */
+export type Rendition = { url: string; width: number | null; height: number | null; bandwidth: number; codecs: string }
+
+/**
+ * Every picture and sound file a DASH manifest lists as one whole file (a
+ * BaseURL), like yt-dlp's _parse_mpd_formats. Relative addresses are resolved
+ * against `base`. Read with regular expressions, which also work outside a browser.
+ */
+export function readDashManifest(manifest: string, base: string): { videos: Rendition[]; audios: Rendition[] } {
+  const videos: Rendition[] = []
+  const audios: Rendition[] = []
+  const attribute = (attributes: string, name: string) => attributes.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1]
+  for (const [, set, body] of manifest.matchAll(/<AdaptationSet\b([^>]*)>([\s\S]*?)<\/AdaptationSet>/g)) {
+    for (const [, attributes, inner] of body.matchAll(/<Representation\b([^>]*)>([\s\S]*?)<\/Representation>/g)) {
+      const file = inner.match(/<BaseURL>([^<]+)<\/BaseURL>/)?.[1]?.trim()
+      if (!file) continue
+      let url: string
+      try {
+        url = new URL(decodeEntities(file), base).href
+      } catch {
+        continue
+      }
+      const rendition: Rendition = {
+        url,
+        width: toNumber(attribute(attributes, 'width')),
+        height: toNumber(attribute(attributes, 'height')),
+        bandwidth: toNumber(attribute(attributes, 'bandwidth')) ?? 0,
+        codecs: attribute(attributes, 'codecs') ?? attribute(set, 'codecs') ?? '',
+      }
+      const kind = `${set} ${attributes}`
+      if (/contentType="audio"|mimeType="audio\//.test(kind)) audios.push(rendition)
+      else if (/contentType="video"|mimeType="video\//.test(kind) || rendition.height) videos.push(rendition)
+    }
+  }
+  return { videos, audios }
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }
+
+/** Text with its HTML/XML character references (&amp;, &#39;, …) turned back into characters. */
+export function decodeEntities(text: string): string {
+  return text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, code: string) => {
+    if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? entity
+    const point = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1))
+    return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity
+  })
+}
+
+/** Whether this browser can play a type, by `<video>.canPlayType`. False outside a browser. */
+export function canPlay(type: string): boolean {
+  if (typeof document === 'undefined') return false
+  return document.createElement('video').canPlayType(type) !== ''
 }
 
 export function toNumber(value: unknown): number | null {

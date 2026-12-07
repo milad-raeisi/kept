@@ -155,12 +155,14 @@ test('when the author\'s server can\'t be found, photos fall back to the CDN as 
   assert.equal(item.ext, 'jpg')
 })
 
-test('a video whose file can\'t be located is reported instead of silently dropped', async (t) => {
+test("when the account's own server can't be found, a video is asked of bsky.social, which redirects to it", async (t) => {
   mockFetch(t, {
     [THREAD]: [200, thread(post({ embed: videoView, recordEmbed: { $type: 'app.bsky.embed.video', video: blob(videoCid, 'video/mp4') } }))],
     [`https://plc.directory/${did}`]: [500, {}],
   })
-  await assert.rejects(extractBluesky(new URL('https://bsky.app/profile/bsky.app/post/3n2opitxdyc2j')), /stream/)
+  const [item] = await extractBluesky(new URL('https://bsky.app/profile/bsky.app/post/3n2opitxdyc2j'))
+  assert.equal(item.url, `https://bsky.social/xrpc/com.atproto.sync.getBlob?${new URLSearchParams({ did, cid: videoCid })}`)
+  assert.equal(item.ext, 'mp4')
 })
 
 test('a deleted post, or one whose handle no longer resolves, says it is not available', async (t) => {

@@ -64,16 +64,30 @@ function Loading() {
 const revealed = new WeakSet<MediaItem[]>()
 
 function summarize(items: MediaItem[]) {
-  const videos = items.filter((item) => item.type === 'video').length
-  const photos = items.length - videos
-  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-  return [videos && plural(videos, 'video'), photos && plural(photos, 'photo')].filter(Boolean).join(' · ')
+  const count = (type: MediaItem['type'], word: string) => {
+    const found = items.filter((item) => item.type === type).length
+    return found ? `${found} ${word}${found === 1 ? '' : 's'}` : null
+  }
+  return [count('video', 'video'), count('image', 'photo'), count('audio', 'sound')].filter(Boolean).join(' · ')
+}
+
+/** What to say about the files' quality. */
+function qualityNote(platform: Platform, items: MediaItem[]): string {
+  const videos = items.filter((item) => item.type === 'video')
+  const merged = videos.filter((item) => item.hd && item.audio)
+  if (merged.length) {
+    // Named by the short side, as in "1080p", whichever way the video is turned.
+    const sharpest = Math.max(...merged.map((item) => Math.min(item.hd?.width ?? 0, item.hd?.height ?? 0)))
+    const quality = sharpest ? `Videos in up to ${sharpest}p` : 'Videos in the sharpest quality'
+    return `${quality}: the platform keeps picture and sound apart, and they're merged here.`
+  }
+  return (videos.length && VIDEO_QUALITY[platform]) || 'Original quality, straight from the platform.'
 }
 
 /** What to say about videos' quality, where it isn't the original. */
 const VIDEO_QUALITY: Partial<Record<Platform, string>> = {
   youtube: '360p: the highest quality YouTube offers in one file with sound.',
-  facebook: 'Videos in 720p: the highest quality Facebook offers in one file with sound.',
+  facebook: 'Videos in the highest quality Facebook offers in one file with sound.',
   threads: 'Videos in 720p: the highest quality Threads offers in one file with sound.',
   pinterest: 'Videos in 720p: the highest quality Pinterest offers in one file.',
   tiktok: 'Without the watermark, in the best quality that plays on every device.',
@@ -127,10 +141,7 @@ function Gallery({ platform, items, autoSave }: { platform: Platform; items: Med
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-0.5">
           <p className="text-sm font-medium">{saving ? 'Saving to your device…' : summarize(items)}</p>
-          <p className="text-xs text-muted-foreground">
-            {(items.some((item) => item.type === 'video') && VIDEO_QUALITY[platform]) ||
-              'Original quality, straight from the platform.'}
-          </p>
+          <p className="text-xs text-muted-foreground">{qualityNote(platform, items)}</p>
         </div>
         {items.length > 1 && (
           <div className={cn('grid gap-2 sm:flex', canShare ? 'grid-cols-2' : 'grid-cols-1')}>

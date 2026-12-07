@@ -1,5 +1,5 @@
 import { ExtractError, fetchPage } from '@/lib/relay'
-import { MESSAGES, imageExt, toNumber, type Extractor, type RawItem } from './common'
+import { MESSAGES, decodeEntities, imageExt, readDashManifest, toNumber, type Extractor, type RawItem, type Rendition } from './common'
 
 /**
  * Reddit refuses logged-out reads of its .json API and puts a script challenge
@@ -79,13 +79,16 @@ async function readPost(ref: PostRef, signal?: AbortSignal, hops = 0): Promise<R
     if (parent) return readPost(parent, signal, hops + 1)
   }
 
-  const items = [...videos(html), ...gallery(html, ref.id)]
+  const items = [...(await videos(html, signal)), ...gallery(html, ref.id)]
   if (!items.length) {
     const photo = originalImage(post.url ?? '')
     if (photo) items.push(imageItem(photo, mediaPreview(html) ?? photo))
   }
   const videoId = post.url?.match(/^https:\/\/v\.redd\.it\/(\w+)/)?.[1]
-  if (!items.length && videoId) items.push(...(await silentVideo(videoId, mediaPreview(html), signal)))
+  if (!items.length && videoId) {
+    const video = await dashVideo(`https://v.redd.it/${videoId}/`, mediaPreview(html), signal)
+    if (video) items.push(video)
+  }
 
   const reason = items.length ? null : emptyReason(post)
   if (reason) throw new ExtractError(reason)
@@ -98,7 +101,7 @@ function postInfo(html: string, id: string): PostInfo | null {
   for (const [, value] of html.matchAll(/\sdata-faceplate-tracking-context="([^"]*)"/g)) {
     if (!value.includes(`t3_${id}`)) continue
     try {
-      const post = (JSON.parse(decodeHtml(value)) as { post?: PostInfo }).post
+      const post = (JSON.parse(decodeEntities(value)) as { post?: PostInfo }).post
       if (post?.id !== `t3_${id}`) continue
       if (post.type) return post
       found ??= post
@@ -120,34 +123,56 @@ async function crosspostParent(link: string | undefined, signal?: AbortSignal): 
 /**
  * v.redd.it keeps video and sound in separate DASH files. Reddit's player also
  * gets ready-made MP4s with both ("packaged media"), signed for a few hours;
- * the largest of those is the one to save.
+ * the largest of those is the one to save. Without them (some posts, and
+ * videos inside text posts), the DASH picture and sound are merged when
+ * saving, as yt-dlp does.
  */
-function videos(html: string): RawItem[] {
-  return startTags(html, 'shreddit-player[\\w-]*').flatMap((player): RawItem[] => {
-    let mp4s: Mp4[] = []
-    try {
-      const packaged = JSON.parse(attribute(player, 'packaged-media-json') ?? '') as {
-        playbackMp4s?: { permutations?: Mp4[] }
-      }
-      mp4s = packaged.playbackMp4s?.permutations ?? []
-    } catch {
-      return []
+async function videos(html: string, signal?: AbortSignal): Promise<RawItem[]> {
+  const found = await Promise.all(
+    startTags(html, 'shreddit-player[\\w-]*').map(
+      (player) =>
+        packagedVideo(player) ?? dashVideo(dashBase(attribute(player, 'src')), attribute(player, 'poster'), signal),
+    ),
+  )
+  return found.filter((item): item is RawItem => item !== null)
+}
+
+function packagedVideo(player: string): RawItem | null {
+  let mp4s: Mp4[] = []
+  try {
+    const packaged = JSON.parse(attribute(player, 'packaged-media-json') ?? '') as {
+      playbackMp4s?: { permutations?: Mp4[] }
     }
-    const playable = mp4s.filter((mp4) => mp4.source?.url?.startsWith('https://'))
-    const h264 = playable.filter((mp4) => !mp4.source?.videoCodec || /264/.test(mp4.source.videoCodec))
-    const best = (h264.length ? h264 : playable).sort(
-      (a, b) => heightOf(b) - heightOf(a) || (b.source?.bitrateBps ?? 0) - (a.source?.bitrateBps ?? 0),
-    )[0]?.source
-    if (!best?.url) return []
-    return [{
-      type: 'video',
-      url: best.url,
-      preview: attribute(player, 'poster'),
-      width: toNumber(best.dimensions?.width),
-      height: toNumber(best.dimensions?.height),
-      ext: 'mp4',
-    }]
-  })
+    mp4s = packaged.playbackMp4s?.permutations ?? []
+  } catch {
+    return null
+  }
+  const playable = mp4s.filter((mp4) => mp4.source?.url?.startsWith('https://'))
+  const h264 = playable.filter((mp4) => !mp4.source?.videoCodec || /264/.test(mp4.source.videoCodec))
+  const best = (h264.length ? h264 : playable).sort(
+    (a, b) => heightOf(b) - heightOf(a) || (b.source?.bitrateBps ?? 0) - (a.source?.bitrateBps ?? 0),
+  )[0]?.source
+  if (!best?.url) return null
+  return {
+    type: 'video',
+    url: best.url,
+    preview: attribute(player, 'poster'),
+    width: toNumber(best.dimensions?.width),
+    height: toNumber(best.dimensions?.height),
+    ext: 'mp4',
+  }
+}
+
+/**
+ * The folder holding a video's DASH files, from its player's stream address:
+ * v.redd.it/<id>/HLSPlaylist.m3u8, or for a video inside a text post,
+ * v.redd.it/link/<post>/asset/<asset>/HLSPlaylist.m3u8.
+ */
+function dashBase(src: string | null): string | null {
+  const url = parseUrl(src ?? '')
+  if (!url || !/(^|\.)v\.redd\.it$/.test(url.hostname)) return null
+  const folder = url.pathname.match(/^(\/[\w/]+\/)(?:HLS|DASH)Playlist\.\w+$/)?.[1]
+  return folder ? `https://${url.hostname}${folder}` : null
 }
 
 function heightOf(mp4: Mp4): number {
@@ -190,27 +215,58 @@ function imageItem(url: string, preview: string): RawItem {
 }
 
 /**
- * Without packaged MP4s, the largest DASH video file, which has no sound.
- * The manifest allows other sites, so it is read directly.
+ * A video from its DASH files: the sharpest picture, merged with the sound
+ * when saving. The picture file plays (silently) in the card, and is what is
+ * saved if merging fails. The manifest and files allow other sites, so they
+ * are read directly.
  */
-async function silentVideo(videoId: string, preview: string | null, signal?: AbortSignal): Promise<RawItem[]> {
-  const response = await fetch(`https://v.redd.it/${videoId}/DASHPlaylist.mpd`, { signal })
-  if (!response.ok) return []
-  const manifest = await response.text()
-  let best: RawItem | null = null
-  for (const [, attributes, file] of manifest.matchAll(/<Representation\b([^>]*)>\s*<BaseURL>([^<]+)<\/BaseURL>/g)) {
-    const height = toNumber(attributes.match(/\bheight="(\d+)"/)?.[1])
-    if (!height || !attributes.includes('video') || (best?.height ?? 0) >= height) continue
-    best = {
-      type: 'video',
-      url: `https://v.redd.it/${videoId}/${file.trim()}`,
-      preview,
-      width: toNumber(attributes.match(/\bwidth="(\d+)"/)?.[1]),
-      height,
-      ext: 'mp4',
-    }
+async function dashVideo(base: string | null, preview: string | null, signal?: AbortSignal): Promise<RawItem | null> {
+  if (!base) return null
+  const response = await fetch(`${base}DASHPlaylist.mpd`, { signal })
+  if (!response.ok) return null
+  const { video, audio } = readManifest(await response.text(), base)
+  if (!video) return null
+  const best = (audio && (await sharperRendition(video, signal))) || video
+  return {
+    type: 'video',
+    url: video.url,
+    preview,
+    width: video.width,
+    height: video.height,
+    ext: 'mp4',
+    ...(audio && { audio: { url: audio.url }, hd: { url: best.url, width: best.width, height: best.height } }),
   }
-  return best ? [best] : []
+}
+
+/** The tallest picture and the richest sound a DASH manifest lists. */
+function readManifest(manifest: string, base: string): { video: Rendition | null; audio: Rendition | null } {
+  const { videos, audios } = readDashManifest(manifest, base)
+  const video = videos
+    .filter((rendition) => rendition.height)
+    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || b.bandwidth - a.bandwidth)[0]
+  const audio = audios.sort((a, b) => b.bandwidth - a.bandwidth)[0]
+  return { video: video ?? null, audio: audio ?? null }
+}
+
+/** Reddit leaves its 1080p file out of the manifest when it tops out at 720p (as yt-dlp's fallback_url shows). */
+const NEXT_RUNGS: [RegExp, string][] = [
+  [/DASH_720\.mp4$/, 'DASH_1080.mp4'],
+  [/DASH_4_8_M$/, 'DASH_9_6_M'], // older uploads, named by bitrate
+]
+
+/** The next size up, if the file exists; it is 1.5 times the size of the 720p one. */
+async function sharperRendition(video: Rendition, signal?: AbortSignal): Promise<Rendition | null> {
+  const rung = NEXT_RUNGS.find(([pattern]) => pattern.test(video.url))
+  if (!rung) return null
+  const url = video.url.replace(rung[0], rung[1])
+  try {
+    if (!(await fetch(url, { method: 'HEAD', signal })).ok) return null
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
+  }
+  const scale = (value: number | null) => (value ? Math.round(value * 1.5) : null)
+  return { ...video, url, width: scale(video.width), height: scale(video.height), bandwidth: video.bandwidth * 2 }
 }
 
 /** Why a post without photos or videos has none, when Reddit says. */
@@ -228,17 +284,7 @@ function startTags(html: string, name: string): string[] {
 
 function attribute(tag: string, name: string): string | null {
   const value = tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]
-  return value === undefined ? null : decodeHtml(value)
-}
-
-const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }
-
-function decodeHtml(text: string): string {
-  return text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, code: string) => {
-    if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? entity
-    const point = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1))
-    return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity
-  })
+  return value === undefined ? null : decodeEntities(value)
 }
 
 function parseUrl(link: string): URL | null {

@@ -32,10 +32,17 @@ const pageHtml = (ext = 'png') => `<html><head>
  * Widget requests answer from `api`; relay pages from `pages` (keyed by the
  * URL the relay is asked for). Returns every URL the extractor asked for.
  */
-function mockFetch(t, api, pages = {}) {
+function mockFetch(t, api, pages = {}, resources = {}) {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = new URL(String(input))
+    // The relay's /pinterest route: Pinterest's resource API, by pin id.
+    if (url.origin === 'https://relay.test' && url.pathname === '/pinterest') {
+      const pinId = url.searchParams.get('id')
+      calls.push(`resource:${pinId}`)
+      const data = resources[pinId]
+      return data ? Response.json({ resource_response: { status: 'success', data } }) : new Response('{}', { status: 404 })
+    }
     if (url.origin === 'https://relay.test') {
       const target = url.searchParams.get('url')
       calls.push(target)
@@ -86,7 +93,8 @@ test('pin.it short links are followed through the relay, and the page they land 
 
   const [item] = await extractPinterest(new URL('https://pin.it/4oFzE0ewl'))
   assert.equal(item.url, sized('originals', 'jpg'))
-  assert.deepEqual(calls, ['https://pin.it/4oFzE0ewl', widget(id)])
+  // The resource API was asked for the original first (it has none here), then the landed page was reused.
+  assert.deepEqual(calls, ['https://pin.it/4oFzE0ewl', widget(id), `resource:${id}`])
 })
 
 test('a pin.it link that lands anywhere but a pin says so', async (t) => {
@@ -149,4 +157,26 @@ test('a deleted pin, or one on a secret board, says it is not available', async 
 test('a board or profile link is not a pin', async (t) => {
   mockFetch(t, {})
   await assert.rejects(extractPinterest(new URL('https://www.pinterest.com/pinterest/ideas/')), /\/pin\//)
+})
+
+const orig = { url: sized('originals', 'png'), width: 1080, height: 1920 }
+
+test("a photo's original comes from the resource API with its size, without reading the pin page", async (t) => {
+  const calls = mockFetch(t, { [widget(id)]: answer(photoPin) }, {}, { [id]: { ...photoPin, images: { ...photoPin.images, orig } } })
+  const [item] = await extractPinterest(new URL(`https://www.pinterest.com/pin/${id}/`))
+  assert.deepEqual(item, { type: 'image', url: orig.url, preview: sized('564x'), width: 1080, height: 1920, ext: 'png' })
+  assert.deepEqual(calls, [widget(id), `resource:${id}`])
+})
+
+test('a pin the widgets API does not know is read from the resource API', async (t) => {
+  const video = { ...photoPin, images: { orig }, videos: { video_list: videoList('abc') } }
+  mockFetch(t, { [widget(id)]: { status: 'success', code: 0, data: [] } }, {}, { [id]: video })
+  const [item] = await extractPinterest(new URL(`https://www.pinterest.com/pin/${id}/`))
+  assert.equal(item.type, 'video')
+  assert.match(item.url, /\.mp4/)
+})
+
+test('a pin neither API knows says it is not available', async (t) => {
+  mockFetch(t, { [widget(id)]: { status: 'success', code: 0, data: [] } })
+  await assert.rejects(extractPinterest(new URL(`https://www.pinterest.com/pin/${id}/`)), /doesn't exist or isn't public/)
 })

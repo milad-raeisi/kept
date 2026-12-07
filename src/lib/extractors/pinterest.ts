@@ -20,7 +20,11 @@ export const extractPinterest: Extractor = async (url, signal) => {
   }
   if (!id) throw new ExtractError('Open the pin itself and copy its link (it contains /pin/).')
 
-  const pin = await getPin(id, signal)
+  const widgetPin = await getPin(id, signal)
+  // The widgets API misses some pins that the resource API (yt-dlp's source) has.
+  const resource = widgetPin ? null : await resourcePin(id, signal)
+  const pin = widgetPin ?? resource
+  if (!pin) throw new ExtractError(MESSAGES.notFound)
   const preview = pin.images?.['564x']?.url ?? null
   const pages = pin.story_pin_data?.pages ?? []
   const found = pages.length ? pages.flatMap(pageMedia) : [videoFrom(pin.videos?.video_list, preview)]
@@ -30,8 +34,35 @@ export const extractPinterest: Extractor = async (url, signal) => {
     throw new ExtractError("Pinterest only offers this video as a stream (HLS), which can't be saved as one file.")
   }
 
+  // A photo's original, with its size, from the resource API; failing that, from the pin page.
+  const original = (resource ?? (await resourcePin(id, signal)))?.images?.orig
+  if (original?.url && /^https:\/\/i\.pinimg\.com\//.test(original.url)) {
+    return [{
+      type: 'image',
+      url: original.url,
+      preview: preview ?? original.url,
+      width: toNumber(original.width),
+      height: toNumber(original.height),
+      ext: imageExt(original.url),
+    }]
+  }
   const photo = await photoOf(pin, id, page, signal)
   return photo ? [photo] : []
+}
+
+/** The pin from Pinterest's resource API, read through the relay (it needs a header and allows no other sites). */
+async function resourcePin(id: string, signal?: AbortSignal): Promise<Pin | null> {
+  if (!RELAY_URL) return null
+  try {
+    const response = await fetch(`${RELAY_URL}/pinterest?id=${id}`, { signal })
+    if (!response.ok) return null
+    const body = (await response.json()) as { resource_response?: { data?: Pin | null } }
+    const pin = body.resource_response?.data
+    return pin && typeof pin === 'object' && !pin.error ? pin : null
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
+  }
 }
 
 type PinImage = { url?: string; width?: number; height?: number }
@@ -61,14 +92,15 @@ function pinId(path: string): string | null {
   return path.match(/\/pin\/(?:[\w-]*--)?(\d+)/)?.[1] ?? null
 }
 
-async function getPin(id: string, signal?: AbortSignal): Promise<Pin> {
+/** The pin from the widgets API, or null when it doesn't know the pin. */
+async function getPin(id: string, signal?: AbortSignal): Promise<Pin | null> {
   const response = await fetch(`https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=${id}`, { signal })
   if (response.status === 429) throw new ExtractError(MESSAGES.rateLimited)
   const body = (await response.json().catch(() => null)) as { status?: string; data?: Pin[] | null } | null
   if (!response.ok || !body) throw new Error(`Pinterest answered ${response.status}`)
   const pin = body.data?.[0]
-  // Deleted pins and pins on secret boards answer { error: 'Not found' }.
-  if (body.status !== 'success' || !pin || pin.error) throw new ExtractError(MESSAGES.notFound)
+  // Deleted pins and pins on secret boards answer { error: 'Not found' }; some live pins, data: [].
+  if (body.status !== 'success' || !pin || pin.error) return null
   return pin
 }
 

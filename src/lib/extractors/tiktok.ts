@@ -1,5 +1,5 @@
 import { ExtractError, fetchPage, type RelayedPage } from '@/lib/relay'
-import { MESSAGES, imageExt, toNumber, type Extractor, type RawItem } from './common'
+import { MESSAGES, canPlay, imageExt, toNumber, type Extractor, type RawItem } from './common'
 
 /**
  * TikTok: the post page carries the whole post as JSON, read through the
@@ -26,7 +26,8 @@ export const extractTikTok: Extractor = async (url, signal) => {
 
   const item = readPost(page.text, post.id)
   const images = item.imagePost?.images
-  if (images?.length) return images.flatMap(toImage)
+  // A slideshow's sound is its music, a file of its own (the one thing yt-dlp saves of a slideshow).
+  if (images?.length) return [...images.flatMap(toImage), ...toMusic(item.music)]
   const video = item.video ? toVideo(item.video, post.id) : null
   return video ? [video] : []
 }
@@ -70,6 +71,9 @@ function samePage(finalUrl: string, canonical: string): boolean {
 type Address = { Width?: number; Height?: number; UrlKey?: string; UrlList?: string[] }
 type Variant = { CodecType?: string; Bitrate?: number; PlayAddr?: Address }
 
+/** A sound-only file of a video. Its links need the same cookie as the video's. */
+type AudioTrack = { Bitrate?: number; UrlList?: { MainUrl?: string; BackupUrl?: string } }
+
 type TikTokVideo = {
   width?: number
   height?: number
@@ -78,11 +82,14 @@ type TikTokVideo = {
   playAddr?: string
   PlayAddrStruct?: Address
   bitrateInfo?: Variant[]
+  bitrateAudioInfo?: AudioTrack[]
 }
 
 type TikTokImage = { imageURL?: { urlList?: string[] }; imageWidth?: number; imageHeight?: number }
 
-type TikTokItem = { id?: string; video?: TikTokVideo; imagePost?: { images?: TikTokImage[] } }
+type TikTokMusic = { playUrl?: string; coverLarge?: string; coverMedium?: string }
+
+type TikTokItem = { id?: string; video?: TikTokVideo; imagePost?: { images?: TikTokImage[] }; music?: TikTokMusic }
 
 type VideoDetail = { statusCode?: number; itemInfo?: { itemStruct?: TikTokItem } }
 
@@ -148,28 +155,90 @@ function toVideo(video: TikTokVideo, id: string): RawItem | null {
   const file = bestFile(video)
   const url = file?.UrlList?.find(isMediaUrl) ?? (isMediaUrl(video.playAddr) ? video.playAddr : null)
   if (!url) return null
-  const params = new URLSearchParams({ id })
-  if (file?.UrlKey) params.set('key', file.UrlKey)
-  return {
+  const item: RawItem = {
     type: 'video',
     url,
     preview: [video.cover, video.originCover].find(isMediaUrl) ?? null,
     width: toNumber(file?.Width) ?? toNumber(video.width),
     height: toNumber(file?.Height) ?? toNumber(video.height),
     ext: 'mp4',
-    relayPath: `/tiktok?${params}`,
+    relayPath: relayPath(id, file?.UrlKey),
     // The file links need the cookie TikTok's page set, so even playing goes through the relay.
     relayOnly: true,
   }
+
+  // The sound on its own, for saving it and for merging with a sharper picture.
+  const audio = bestAudio(video)
+  if (!audio) return item
+  item.audio = { url: audio, relayPath: `/tiktok?${new URLSearchParams({ id, audio: '1' })}` }
+
+  // TikTok's 1080p is often HEVC only, and picture only (yt-dlp marks it so).
+  // Merged with the sound, it is the sharpest version; only offered where
+  // this browser can play HEVC, so the saved file plays here.
+  const hevc = sharpestHevc(video)
+  const hevcUrl = hevc?.UrlList?.find(isMediaUrl)
+  if (hevc?.UrlKey && hevcUrl && area(hevc) > area(file ?? undefined) && canPlay(HEVC)) {
+    item.hd = { url: hevcUrl, relayPath: relayPath(id, hevc.UrlKey), width: toNumber(hevc.Width), height: toNumber(hevc.Height) }
+  }
+  return item
+}
+
+const HEVC = 'video/mp4; codecs="hvc1.1.6.L120.90"'
+
+function relayPath(id: string, key: string | undefined): string {
+  const params = new URLSearchParams({ id })
+  if (key) params.set('key', key)
+  return `/tiktok?${params}`
+}
+
+/** The richest sound-only file, when TikTok lists them (bitrateAudioInfo). */
+function bestAudio(video: TikTokVideo): string | null {
+  const tracks = [...(video.bitrateAudioInfo ?? [])].sort((a, b) => (b.Bitrate ?? 0) - (a.Bitrate ?? 0))
+  for (const track of tracks) {
+    const url = [track.UrlList?.MainUrl, track.UrlList?.BackupUrl].find(isMediaUrl)
+    if (url) return url
+  }
+  return null
+}
+
+/** The largest HEVC (hvc1) picture-only file. */
+function sharpestHevc(video: TikTokVideo): Address | null {
+  const files = (video.bitrateInfo ?? []).filter(
+    (variant) => isHvc1(variant) && variant.PlayAddr?.UrlList?.some(isMediaUrl),
+  )
+  files.sort((a, b) => area(b.PlayAddr) - area(a.PlayAddr) || (b.Bitrate ?? 0) - (a.Bitrate ?? 0))
+  return files[0]?.PlayAddr ?? null
+}
+
+function isHvc1(variant: Variant): boolean {
+  return /hvc1/i.test(variant.CodecType ?? '')
+}
+
+/** A slideshow's music. Its CDN allows other sites and needs no cookie, so it loads directly. */
+function toMusic(music: TikTokMusic | undefined): RawItem[] {
+  const url = music?.playUrl
+  if (!isMediaUrl(url)) return []
+  // As yt-dlp reads it: mime_type=audio_mpeg is an MP3; anything else, AAC in an M4A.
+  const ext = /mpeg|mp3/i.test(new URL(url).searchParams.get('mime_type') ?? '') ? 'mp3' : 'm4a'
+  return [{
+    type: 'audio',
+    url,
+    preview: [music?.coverLarge, music?.coverMedium].find(isMediaUrl) ?? null,
+    width: null,
+    height: null,
+    ext,
+  }]
 }
 
 /**
  * The sharpest H.264 file, which plays and shares everywhere; another codec
  * only when there's no H.264. These have no watermark; downloadAddr does.
+ * Not bytevc2, and not hvc1: those files have no sound.
  */
 function bestFile(video: TikTokVideo): Address | null {
   const files = (video.bitrateInfo ?? []).filter(
-    (variant) => variant.PlayAddr?.UrlList?.some(isMediaUrl) && !/bytevc2/i.test(variant.CodecType ?? ''),
+    (variant) =>
+      variant.PlayAddr?.UrlList?.some(isMediaUrl) && !/bytevc2/i.test(variant.CodecType ?? '') && !isHvc1(variant),
   )
   files.sort(
     (a, b) =>
@@ -188,7 +257,8 @@ function area(address: Address | undefined): number {
   return (toNumber(address?.Width) ?? 0) * (toNumber(address?.Height) ?? 0)
 }
 
+/** A file on TikTok's servers. Not www.tiktok.com/aweme/…: it redirects to a link that refuses (yt-dlp issue 11034). */
 function isMediaUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false
-  return /^https:\/\/[\w.-]+\.(?:tiktok\.com|tiktokcdn(?:-us|-eu)?\.com)\//i.test(value)
+  return /^https:\/\/(?!www\.)[\w.-]+\.(?:tiktok\.com|tiktokcdn(?:-us|-eu)?\.com)\//i.test(value)
 }

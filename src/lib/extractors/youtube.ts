@@ -14,15 +14,100 @@ export const extractYouTube: Extractor = async (url, signal) => {
   const videoId = youtubeVideoId(url)
   if (!videoId) throw new ExtractError(TEXT.link)
 
+  // Asked side by side: the 360p file with sound, and the sharper separate files.
+  const separate = findSeparate(videoId, signal)
+  separate.catch(() => {}) // awaited below; this only keeps an early failure quiet
+
+  let item: RawItem
+  let pictureOnly = false
+  try {
+    item = toItem(videoId, await findMuxed(videoId, signal))
+  } catch (error) {
+    // Like yt-dlp moving on to its next client: when the Android app gets the
+    // bot check or no file with sound, the separate files can still be saved.
+    const files = await separate.catch(() => null)
+    const recoverable = error instanceof ExtractError && [TEXT.botCheck, TEXT.noFile].includes(error.message)
+    if (signal?.aborted || !files || !recoverable) throw error
+    item = { ...toItem(videoId, files.video), relayPath: `/youtube?v=${videoId}&itag=${files.video.itag}` }
+    pictureOnly = true
+  }
+
+  const files = await separate
+  if (files) {
+    item.audio = { url: files.audio.url, relayPath: `/youtube?v=${videoId}&itag=${files.audio.itag}` }
+    if (pictureOnly || area(files.video) > area(item)) {
+      item.hd = {
+        url: files.video.url,
+        relayPath: `/youtube?v=${videoId}&itag=${files.video.itag}`,
+        width: toNumber(files.video.width),
+        height: toNumber(files.video.height),
+      }
+    }
+  }
+  return [item]
+}
+
+async function findMuxed(videoId: string, signal?: AbortSignal): Promise<Format & { url: string }> {
   for (let attempt = 1; ; attempt++) {
-    const player = await askPlayer(videoId, signal)
+    const player = await askPlayer(videoId, CLIENT, signal)
     const problem = whyUnplayable(player)
     if (problem) throw new ExtractError(problem)
-    const file = bestMuxed(player)
-    if (file) return [toItem(videoId, file)]
-    // YouTube leaves the combined file out of some answers at random.
+    // YouTube leaves the combined file out of some answers at random, and an
+    // answer about another video is no use (yt-dlp checks this too).
+    const file = player.videoDetails?.videoId === videoId ? bestMuxed(player) : null
+    if (file) return file
     if (attempt === ATTEMPTS) throw new ExtractError(TEXT.noFile)
   }
+}
+
+/** The sharpest H.264 picture and the AAC sound, as separate files (yt-dlp's bestvideo+bestaudio), or null. */
+async function findSeparate(videoId: string, signal?: AbortSignal): Promise<{ video: Stream; audio: Stream } | null> {
+  try {
+    const player = await askPlayer(videoId, HD_CLIENT, signal)
+    if (player.playabilityStatus?.status !== 'OK' || player.videoDetails?.videoId !== videoId) return null
+    return pickSeparate(player)
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
+  }
+}
+
+type Stream = Format & { url: string }
+
+/**
+ * yt-dlp's rules for usable separate files: a plain address, no DRM, not
+ * streamed in live-style segments, and not a damaged copy much shorter than
+ * the video. H.264 and AAC, so the merged MP4 plays everywhere.
+ */
+function pickSeparate(player: PlayerResponse): { video: Stream; audio: Stream } | null {
+  const duration = Number(player.videoDetails?.lengthSeconds) * 1000 || 0
+  const usable = (player.streamingData?.adaptiveFormats ?? []).filter(
+    (format): format is Stream =>
+      isStreamUrl(format.url) &&
+      !format.drmFamilies &&
+      format.type !== 'FORMAT_STREAM_TYPE_OTF' &&
+      !format.targetDurationSec &&
+      !(duration && Number(format.approxDurationMs) < duration / 2),
+  )
+  const video = usable
+    .filter((format) => /^video\/mp4;.*avc1/.test(format.mimeType ?? ''))
+    .sort((a, b) => area(b) - area(a) || (b.bitrate ?? 0) - (a.bitrate ?? 0))[0]
+  // The original language's track, not a dubbed one; not the volume-levelled (DRC) copy.
+  const original = (format: Stream) =>
+    !format.audioTrack || format.audioTrack.audioIsDefault || /original/i.test(format.audioTrack.displayName ?? '')
+  const audio = usable
+    .filter((format) => /^audio\/mp4;.*mp4a/.test(format.mimeType ?? ''))
+    .sort(
+      (a, b) =>
+        Number(original(b)) - Number(original(a)) ||
+        Number(Boolean(a.isDrc)) - Number(Boolean(b.isDrc)) ||
+        (b.bitrate ?? 0) - (a.bitrate ?? 0),
+    )[0]
+  return video && audio ? { video, audio } : null
+}
+
+function area(size: { width?: unknown; height?: unknown }): number {
+  return (toNumber(size.width) ?? 0) * (toNumber(size.height) ?? 0)
 }
 
 const TEXT = {
@@ -59,6 +144,21 @@ const CLIENT = {
   hl: 'en',
 }
 
+// YouTube's Studio app for iPhone. Its separate picture and sound files come
+// unscrambled and need no proof-of-origin token, in H.264 and AAC only, but
+// it has no file with both (yt-dlp: ios_producer in youtube/_base.py; checked
+// December 2026). The relay asks it again for the files' bytes.
+const HD_CLIENT = {
+  clientName: 'IOS_PRODUCER',
+  clientVersion: '0.147.945',
+  deviceMake: 'Apple',
+  deviceModel: 'iPhone16,2',
+  userAgent: 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+  osName: 'iPhone',
+  osVersion: '18.3.2.22D82',
+  hl: 'en',
+}
+
 const VIDEO_ID = /^[\w-]{11}$/
 
 /** The 11-character video id in any of YouTube's link forms, or null. */
@@ -78,16 +178,23 @@ type Format = {
   mimeType?: string
   width?: number
   height?: number
+  bitrate?: number
+  approxDurationMs?: string
+  drmFamilies?: unknown
+  type?: string
+  targetDurationSec?: number
+  isDrc?: boolean
+  audioTrack?: { audioIsDefault?: boolean; displayName?: string }
 }
 
 type PlayerResponse = {
   playabilityStatus?: { status?: string; reason?: string }
-  videoDetails?: { isLive?: boolean; isLiveContent?: boolean; isUpcoming?: boolean }
-  streamingData?: { formats?: Format[] }
+  videoDetails?: { videoId?: string; lengthSeconds?: string; isLive?: boolean; isLiveContent?: boolean; isUpcoming?: boolean }
+  streamingData?: { formats?: Format[]; adaptiveFormats?: Format[] }
 }
 
-async function askPlayer(videoId: string, signal?: AbortSignal): Promise<PlayerResponse> {
-  const body = JSON.stringify({ videoId, contentCheckOk: true, racyCheckOk: true, context: { client: CLIENT } })
+async function askPlayer(videoId: string, client: object, signal?: AbortSignal): Promise<PlayerResponse> {
+  const body = JSON.stringify({ videoId, contentCheckOk: true, racyCheckOk: true, context: { client } })
   const reply = await postFromSandbox(body, signal)
   if (reply.status === 0) throw new ExtractError(TEXT.unreachable)
   if (reply.status === 429) throw new ExtractError(MESSAGES.rateLimited)

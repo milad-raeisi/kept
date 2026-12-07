@@ -105,6 +105,159 @@ test('a video offered only as a stream says it cannot be saved as one file', asy
   await assert.rejects(extractFacebook(new URL(`https://www.facebook.com/reel/${videoId}`)), /stream/)
 })
 
+// The DASH manifest as Facebook ships it: one whole file per <Representation>, & escaped as &amp;.
+const dashFile = (name) => `https://video.fxyz1-1.fna.fbcdn.net/o1/v/t2/f2/m69/${name}.mp4?_nc_cat=1&oh=00_x`
+const videoRep = (name, codecs, width, height, bandwidth) =>
+  `<Representation id="${name}v" codecs="${codecs}" width="${width}" height="${height}" bandwidth="${bandwidth}" FBQualityLabel="${Math.min(width, height)}p"><BaseURL>${dashFile(name).replace(/&/g, '&amp;')}</BaseURL><SegmentBase indexRange="900-2000"/></Representation>`
+const audioRep = (name, bandwidth) =>
+  `<Representation id="${name}a" mimeType="audio/mp4" codecs="mp4a.40.5" bandwidth="${bandwidth}"><BaseURL>${dashFile(name).replace(/&/g, '&amp;')}</BaseURL></Representation>`
+const dashXml = (...videos) =>
+  `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet segmentAlignment="true">${videos.join('')}</AdaptationSet><AdaptationSet>${audioRep('audio_64', 64000)}${audioRep('audio_128', 128000)}</AdaptationSet></Period></MPD>`
+const vp9_1080 = videoRep('vp9_1080', 'vp09.00.40.08', 1080, 1920, 2400000)
+const h264_720 = videoRep('h264_720', 'avc1.64001F', 720, 1280, 1500000)
+const h264_1080 = videoRep('h264_1080', 'avc1.640028', 1080, 1920, 3000000)
+const streamOnly = (manifest) => ({ videoDeliveryLegacyFields: { browser_native_hd_url: null, browser_native_sd_url: null, dash_manifest_xml_string: manifest } })
+
+/** A browser whose <video> plays the codecs `plays` accepts. */
+function browser(t, plays) {
+  const element = { canPlayType: (type) => (plays(type) ? 'probably' : '') }
+  globalThis.document = { createElement: () => element }
+  t.after(() => delete globalThis.document)
+}
+
+test('a video without a single MP4 is saved from its DASH picture and sound, merged', async (t) => {
+  mockRelay(t, () => ({ text: videoPage(videoId, streamOnly(dashXml(vp9_1080, h264_720))) }))
+  const [item] = await extractFacebook(new URL(`https://www.facebook.com/reel/${videoId}`))
+  // Outside a browser only H.264 is known to play, so the VP9 1080p picture is passed over.
+  assert.deepEqual(item, {
+    type: 'video',
+    url: dashFile('h264_720'),
+    preview: thumb,
+    width: 720,
+    height: 1280,
+    ext: 'mp4',
+    audio: { url: dashFile('audio_128') },
+    hd: { url: dashFile('h264_720'), width: 720, height: 1280 },
+  })
+})
+
+test('a browser that plays VP9 gets the sharper VP9 picture; H.264 wins a tie', async (t) => {
+  browser(t, (type) => type.includes('vp09'))
+  let manifest = dashXml(h264_720, vp9_1080)
+  mockRelay(t, () => ({ text: videoPage(videoId, streamOnly(manifest)) }))
+  const link = new URL(`https://www.facebook.com/reel/${videoId}`)
+  let [item] = await extractFacebook(link)
+  assert.equal(item.hd.url, dashFile('vp9_1080'))
+  assert.equal(item.url, dashFile('vp9_1080'))
+  manifest = dashXml(vp9_1080, h264_1080)
+  ;[item] = await extractFacebook(link)
+  assert.equal(item.hd.url, dashFile('h264_1080'))
+})
+
+test('next to the MP4, the DASH sound is offered, and the DASH picture only when it is sharper', async (t) => {
+  let manifest = dashXml(h264_1080, h264_720)
+  mockRelay(t, () => ({ text: videoPage(videoId, { videoDeliveryLegacyFields: { browser_native_hd_url: hd, browser_native_sd_url: sd, dash_manifest_xml_string: manifest } }) }))
+  const link = new URL(`https://www.facebook.com/reel/${videoId}`)
+  assert.deepEqual(await extractFacebook(link), [{
+    ...hdItem,
+    audio: { url: dashFile('audio_128') },
+    hd: { url: dashFile('h264_1080'), width: 1080, height: 1920 },
+  }])
+  // The MP4 is already 720p, so a 720p picture adds nothing.
+  manifest = dashXml(h264_720)
+  assert.deepEqual(await extractFacebook(link), [{ ...hdItem, audio: { url: dashFile('audio_128') } }])
+})
+
+test('the manifest is also read URL-encoded, from the newer delivery fields, or from another copy of the video', async (t) => {
+  const encoded = encodeURIComponent(dashXml(h264_720)).replace(/%20/g, '+')
+  const pages = {
+    encoded: videoPage(videoId, streamOnly(encoded)),
+    newer: videoPage(videoId, {
+      videoDeliveryLegacyFields: null,
+      videoDeliveryResponseFragment: { videoDeliveryResponseResult: { progressive_urls: [], dash_manifests: [{ manifest_xml: dashXml(h264_720) }] } },
+    }),
+    elsewhere: page(
+      { video: { story: { attachments: [{ media: video(videoId) }] } } },
+      { prefetch: { id: videoId, videoDeliveryLegacyFields: { dash_manifest_xml_string: dashXml(h264_720) } } },
+    ),
+  }
+  let current = ''
+  mockRelay(t, () => ({ text: pages[current] }))
+  const link = new URL(`https://www.facebook.com/reel/${videoId}`)
+  for (current of ['encoded', 'newer']) {
+    const [item] = await extractFacebook(link)
+    assert.equal(item.url, dashFile('h264_720'), current)
+    assert.deepEqual(item.audio, { url: dashFile('audio_128') }, current)
+  }
+  current = 'elsewhere'
+  assert.deepEqual(await extractFacebook(link), [{ ...hdItem, audio: { url: dashFile('audio_128') } }])
+})
+
+/** The start of an MP4: its ftyp (which lists "avc1" as a brand) and a sample description naming `format`. */
+function mp4Head(format) {
+  const box = (type, ...parts) => {
+    const body = Buffer.concat(parts)
+    const size = Buffer.alloc(4)
+    size.writeUInt32BE(8 + body.length)
+    return Buffer.concat([size, Buffer.from(type, 'latin1'), body])
+  }
+  const ftyp = box('ftyp', Buffer.from('isom\0\0\x02\0isomiso2avc1mp41', 'latin1'))
+  const stsd = box('stsd', Buffer.from([0, 0, 0, 0, 0, 0, 0, 1]), box(format, Buffer.alloc(78)))
+  return new Uint8Array(Buffer.concat([ftyp, box('moov', box('trak', box('mdia', box('minf', box('stbl', stsd))))), Buffer.alloc(4096)]))
+}
+
+test("an HD file in a codec the browser can't play (AV1 on most iPhones) gives way to the SD file", async (t) => {
+  let head = mp4Head('av01')
+  const ranges = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const href = String(input)
+    if (href.startsWith('https://video.')) {
+      ranges.push([href, new Headers(init?.headers).get('Range')])
+      return new Response(head, { status: 206 })
+    }
+    return new Response(videoPage(videoId), { headers: { 'X-Final-Url': new URL(href).searchParams.get('url') } })
+  })
+  const link = new URL(`https://www.facebook.com/reel/${videoId}`)
+  let playsAv1 = false
+  browser(t, (type) => !type.includes('av01') || playsAv1)
+
+  assert.deepEqual(await extractFacebook(link), [{ ...hdItem, url: sd, width: 360, height: 640 }])
+  // Only the HD file's first 64 KB is read; the SD file is used either way.
+  assert.deepEqual(ranges, [[hd, 'bytes=0-65535']])
+
+  playsAv1 = true
+  assert.deepEqual(await extractFacebook(link), [hdItem])
+  playsAv1 = false
+  for (head of [mp4Head('avc1'), new Uint8Array(4096)]) {
+    // H.264, or a header that doesn't say (the index is at the end): the HD file stays.
+    assert.deepEqual(await extractFacebook(link), [hdItem])
+  }
+})
+
+test('an age-restricted video says only signed-in adults can see it', async (t) => {
+  mockRelay(t, () => ({ text: page({ initialRouteInfo: { route: { rootView: { props: { is_age_gated: true } } } } }) }))
+  await assert.rejects(extractFacebook(new URL('https://www.facebook.com/watch/?v=1388064706077874')), /signed-in adults/)
+})
+
+test('embed links open the post they show', async (t) => {
+  const requested = mockRelay(t, (target) => ({
+    text: target.pathname.includes('/posts/') ? page({ node_v2: { attachments: [{ media: photo('1') }] } }) : videoPage(videoId),
+  }))
+  const videoLink = `https://www.facebook.com/Meta/videos/${videoId}/`
+  assert.deepEqual(await extractFacebook(new URL(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(videoLink)}&show_text=0&width=560`)), [hdItem])
+  assert.equal(requested.at(-1), videoLink)
+  assert.deepEqual(await extractFacebook(new URL(`https://www.facebook.com/video/embed?video_id=${videoId}`)), [hdItem])
+  assert.equal(requested.at(-1), `https://www.facebook.com/watch/?v=${videoId}`)
+  const [photoItem] = await extractFacebook(new URL(`https://www.facebook.com/plugins/post.php?href=${encodeURIComponent('https://www.facebook.com/Meta/posts/42')}`))
+  assert.equal(photoItem.url, photoFull)
+  assert.equal(requested.at(-1), 'https://www.facebook.com/Meta/posts/42')
+
+  // An embed of something that isn't on Facebook is refused before any request.
+  const count = requested.length
+  await assert.rejects(extractFacebook(new URL(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent('https://example.com/video/1')}`)), /copy its link/)
+  assert.equal(requested.length, count)
+})
+
 test('fb.watch and share links follow the redirect to the video', async (t) => {
   const landing = `https://www.facebook.com/Meta/videos/${videoId}/?rdid=x&share_url=y`
   const requested = mockRelay(t, () => ({ finalUrl: landing, text: videoPage(videoId) }))

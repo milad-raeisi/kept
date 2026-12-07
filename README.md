@@ -14,19 +14,21 @@ Most platforms don't let other websites read their pages or files (the browser b
 
 - fetches only from the platforms below, and only for this site;
 - stores nothing;
-- for YouTube and TikTok, asks for the file itself, because their file links only work for whoever asked for them: YouTube's for the same internet address, TikTok's with the cookie that the post's page set.
+- for YouTube and TikTok, asks for the file itself, because their file links only work for whoever asked for them: YouTube's for the same internet address, TikTok's with the cookie that the post's page set. YouTube's larger files come through in 10 MB pieces, as YouTube slows down a file asked for in one go.
+
+Several platforms keep the picture and sound of their sharper videos in separate files (YouTube above 360p, Reddit, and often Facebook). Like [yt-dlp](https://github.com/yt-dlp/yt-dlp) with ffmpeg, the app downloads both and merges them into one MP4 in the browser, without re-encoding, using [Mediabunny](https://mediabunny.dev) (loaded only when needed). If merging fails, the best single file is saved instead. Every video also has a **Sound** button that saves its sound alone as an M4A file; a TikTok slideshow's music is listed as its own item.
 
 | Platform  | Post read from                                              | Files saved from                     | Quality                                   |
 | --------- | ----------------------------------------------------------- | ------------------------------------ | ----------------------------------------- |
-| X         | api.fxtwitter.com, or X's embed API via the relay           | X's servers, directly                | original                                  |
+| X         | api.fxtwitter.com, or X's embed API via the relay           | X's servers, directly                | original, quoted posts' media included    |
 | Instagram | the public embed or post page, via the relay                | Instagram's servers, or the relay    | original                                  |
-| YouTube   | YouTube's player API, from the browser                      | the relay                            | 360p, the most YouTube gives in one file  |
-| TikTok    | the post page, via the relay                                | photos directly; videos via the relay | no watermark; videos in the best H.264 file |
-| Facebook  | the post page, via the relay                                | Facebook's servers, directly         | photos original, videos 720p              |
+| YouTube   | YouTube's player API, from the browser                      | the relay                            | up to 1080p, merged; 360p in one file otherwise |
+| TikTok    | the post page, via the relay                                | photos directly; videos via the relay | no watermark; the best H.264 file, or a sharper HEVC one where the device plays it |
+| Facebook  | the post page, via the relay                                | Facebook's servers, directly         | photos original; videos in the best file with sound, or merged from DASH |
 | LinkedIn  | the post page, via the relay                                | LinkedIn's servers, directly         | as LinkedIn serves it                     |
 | Threads   | the post page or its embed, via the relay                   | Threads' servers, directly           | photos original, videos 720p              |
-| Pinterest | Pinterest's widget API; the pin page via the relay          | the relay                            | photos original, videos 720p              |
-| Reddit    | Reddit's embed page, via the relay                          | Reddit's servers, or the relay       | original, videos up to 1080p with sound   |
+| Pinterest | Pinterest's widget API, or its resource API via the relay   | the relay                            | photos original, videos 720p              |
+| Reddit    | Reddit's embed page, via the relay                          | Reddit's servers, or the relay       | original, videos up to 1080p, merged with sound |
 | Bluesky   | Bluesky's public API, from the browser                      | the account's own server, directly   | original uploads                          |
 
 Without the relay, X and Bluesky work fully, and YouTube finds and plays videos but opens them in a new tab to save. The rest need the relay.
@@ -120,6 +122,7 @@ npx wrangler dev --config worker/wrangler.toml --port 8787   # in a second termi
 | [src/lib/platforms.ts](src/lib/platforms.ts) | The supported sites, and which one a link is from  |
 | [src/lib/extract.ts](src/lib/extract.ts)     | Picks the extractor and names the files            |
 | [src/lib/download.ts](src/lib/download.ts)   | Saves files to the device, and shares them         |
+| [src/lib/remux.ts](src/lib/remux.ts)         | Merges separate picture and sound, and copies a video's sound out |
 | [src/lib/incoming.ts](src/lib/incoming.ts)   | Reads shared links and `web+kept:` links           |
 | [public/manifest.webmanifest](public/manifest.webmanifest), [public/sw.js](public/sw.js) | Install, share target, protocol handler, offline |
 | [src/lib/logo-scene.ts](src/lib/logo-scene.ts) | The animated 3D logo (Three.js, loaded after the page) |
@@ -131,7 +134,8 @@ npx wrangler dev --config worker/wrangler.toml --port 8787   # in a second termi
 
 - Public posts only. Private accounts and posts behind a login can't be read.
 - The platforms sometimes turn away requests from cloud servers like the relay's, or slow them down after many in a row. The app says so; try again later.
-- YouTube gives at most 360p in a single file with sound, and Facebook, Threads and Pinterest at most 720p. Higher qualities only come as separate picture and sound streams.
+- Threads and Pinterest give at most 720p in a single file with sound, and YouTube 360p. YouTube's sharper qualities are merged from separate files, which the whole video has to fit in memory for; a very long video can be too much for a phone, and then the 360p file is saved.
+- Cloudflare's free plan lets the relay make about 50 requests per file, so YouTube files over about 450 MB come through in larger pieces, which YouTube may serve more slowly.
 - YouTube's and Reddit's file links expire after a few hours. Fetch the post again to get fresh ones.
 - X posts are read through [fxtwitter](https://github.com/FixTweet/FxTwitter), a free third-party service.
 - The platforms change their pages often. When one does, its extractor in `src/lib/extractors/` needs an update.

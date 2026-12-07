@@ -133,24 +133,78 @@ test('a v.redd.it video returns the largest H.264 MP4 that has sound, not the si
   }])
 })
 
-test('without packaged MP4s, the largest DASH video file is used', async (t) => {
-  const id = '1abcdef'
-  const manifest = `<MPD><Period><AdaptationSet contentType="video">
+const dashManifest = (sound = true) => `<MPD><Period><AdaptationSet contentType="video">
     <Representation bandwidth="1" height="480" id="1" mimeType="video/mp4" width="854">
       <BaseURL>DASH_480.mp4</BaseURL></Representation>
     <Representation bandwidth="2" height="720" id="2" mimeType="video/mp4" width="1280">
       <BaseURL>DASH_720.mp4</BaseURL></Representation></AdaptationSet>
-    <AdaptationSet contentType="audio"><Representation bandwidth="3" id="3" mimeType="audio/mp4">
-      <BaseURL>DASH_AUDIO_128.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>`
-  mockFetch(
+    ${sound ? `<AdaptationSet contentType="audio">
+    <Representation bandwidth="64000" id="3" mimeType="audio/mp4"><BaseURL>DASH_AUDIO_64.mp4</BaseURL></Representation>
+    <Representation bandwidth="128000" id="4" mimeType="audio/mp4"><BaseURL>DASH_AUDIO_128.mp4</BaseURL></Representation>
+    </AdaptationSet>` : ''}</Period></MPD>`
+
+test('without packaged MP4s, the DASH picture plays and is merged with the richest DASH sound when saved', async (t) => {
+  const id = '1abcdef'
+  const calls = mockFetch(
     t,
     { [embedUrl(id)]: embedPage({ id: `t3_${id}`, url: 'https://v.redd.it/oldvideo1', type: 'video' }) },
-    { 'https://v.redd.it/oldvideo1/DASHPlaylist.mpd': manifest },
+    { 'https://v.redd.it/oldvideo1/DASHPlaylist.mpd': dashManifest() },
   )
 
   const [item] = await extractReddit(new URL(`https://www.reddit.com/r/reddit/comments/${id}/`))
   assert.equal(item.url, 'https://v.redd.it/oldvideo1/DASH_720.mp4')
   assert.deepEqual([item.width, item.height], [1280, 720])
+  assert.deepEqual(item.audio, { url: 'https://v.redd.it/oldvideo1/DASH_AUDIO_128.mp4' })
+  // The 1080p file was looked for (and isn't there here), so 720p is the sharpest.
+  assert.ok(calls.includes('https://v.redd.it/oldvideo1/DASH_1080.mp4'))
+  assert.deepEqual(item.hd, { url: 'https://v.redd.it/oldvideo1/DASH_720.mp4', width: 1280, height: 720 })
+})
+
+test('the 1080p file Reddit leaves out of the manifest is merged when it exists', async (t) => {
+  const id = '1abcdeg'
+  mockFetch(
+    t,
+    { [embedUrl(id)]: embedPage({ id: `t3_${id}`, url: 'https://v.redd.it/hdvideo1', type: 'video' }) },
+    { 'https://v.redd.it/hdvideo1/DASHPlaylist.mpd': dashManifest(), 'https://v.redd.it/hdvideo1/DASH_1080.mp4': '' },
+  )
+
+  const [item] = await extractReddit(new URL(`https://www.reddit.com/r/reddit/comments/${id}/`))
+  assert.deepEqual(item.hd, { url: 'https://v.redd.it/hdvideo1/DASH_1080.mp4', width: 1920, height: 1080 })
+  assert.equal(item.url, 'https://v.redd.it/hdvideo1/DASH_720.mp4')
+})
+
+test('a DASH video without sound is saved as it is, with nothing to merge', async (t) => {
+  const id = '1abcdeh'
+  const calls = mockFetch(
+    t,
+    { [embedUrl(id)]: embedPage({ id: `t3_${id}`, url: 'https://v.redd.it/mute1', type: 'video' }) },
+    { 'https://v.redd.it/mute1/DASHPlaylist.mpd': dashManifest(false) },
+  )
+
+  const [item] = await extractReddit(new URL(`https://www.reddit.com/r/reddit/comments/${id}/`))
+  assert.equal(item.url, 'https://v.redd.it/mute1/DASH_720.mp4')
+  assert.equal(item.hd, undefined)
+  assert.equal(item.audio, undefined)
+  assert.ok(!calls.includes('https://v.redd.it/mute1/DASH_1080.mp4'))
+})
+
+test('videos inside a text post are found through their players, each with its sound', async (t) => {
+  const id = 'wzqkxp'
+  const player = (asset) => `<shreddit-player src="https://v.redd.it/link/${id}/asset/${asset}/HLSPlaylist.m3u8?f=sd&amp;v=1" poster="https://preview.redd.it/${asset}.png"></shreddit-player>`
+  mockFetch(
+    t,
+    { [embedUrl(id)]: embedPage({ id: `t3_${id}`, url: `https://www.reddit.com/r/reddit/comments/${id}/x/`, type: 'poll' }, player('a1b2c3') + player('d4e5f6')) },
+    {
+      [`https://v.redd.it/link/${id}/asset/a1b2c3/DASHPlaylist.mpd`]: dashManifest(),
+      [`https://v.redd.it/link/${id}/asset/d4e5f6/DASHPlaylist.mpd`]: dashManifest(),
+    },
+  )
+
+  const items = await extractReddit(new URL(`https://www.reddit.com/r/reddit/comments/${id}/x/`))
+  assert.deepEqual(items.map((item) => [item.url, item.audio?.url, item.preview]), [
+    [`https://v.redd.it/link/${id}/asset/a1b2c3/DASH_720.mp4`, `https://v.redd.it/link/${id}/asset/a1b2c3/DASH_AUDIO_128.mp4`, 'https://preview.redd.it/a1b2c3.png'],
+    [`https://v.redd.it/link/${id}/asset/d4e5f6/DASH_720.mp4`, `https://v.redd.it/link/${id}/asset/d4e5f6/DASH_AUDIO_128.mp4`, 'https://preview.redd.it/d4e5f6.png'],
+  ])
 })
 
 test('a single-photo post returns the upload, previewed by the resized copy the embed shows', async (t) => {

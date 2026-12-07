@@ -160,10 +160,18 @@ async function resolvePds(did: string, signal?: AbortSignal): Promise<string | n
   }
 }
 
+/**
+ * Where the files of accounts Bluesky hosts can be asked for: it redirects to
+ * the account's own server (as yt-dlp falls back to). Used for a video when
+ * that server can't be found; a photo has the image CDN instead.
+ */
+const BLUESKY_HOST = 'https://bsky.social'
+
 function toItem(media: Media, did: string, pds: string | null, types: Map<string, string>): RawItem[] {
   const mimeType = types.get(media.cid)
-  const url = pds
-    ? `${pds}/xrpc/com.atproto.sync.getBlob?${new URLSearchParams({ did, cid: media.cid })}`
+  const server = pds ?? (media.type === 'video' ? BLUESKY_HOST : null)
+  const url = server
+    ? `${server}/xrpc/com.atproto.sync.getBlob?${new URLSearchParams({ did, cid: media.cid })}`
     : media.cdnUrl
   if (!url) return []
   return [{
@@ -172,7 +180,7 @@ function toItem(media: Media, did: string, pds: string | null, types: Map<string
     preview: media.preview,
     width: toNumber(media.aspectRatio?.width),
     height: toNumber(media.aspectRatio?.height),
-    ext: pds ? extFor(mimeType, media.type) : 'jpg',
+    ext: server ? extFor(mimeType, media.type) : 'jpg',
   }]
 }
 

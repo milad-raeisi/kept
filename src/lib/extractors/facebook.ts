@@ -1,5 +1,15 @@
 import { ExtractError, fetchPage, type RelayedPage } from '@/lib/relay'
-import { MESSAGES, imageExt, largest, toNumber, type Extractor, type RawItem } from './common'
+import {
+  MESSAGES,
+  canPlay,
+  imageExt,
+  largest,
+  readDashManifest,
+  toNumber,
+  type Extractor,
+  type RawItem,
+  type Rendition,
+} from './common'
 
 type FbImage = { uri?: string; width?: number; height?: number }
 
@@ -8,6 +18,9 @@ type FbVideoUrls = {
   browser_native_sd_url?: string | null
   playable_url_quality_hd?: string | null
   playable_url?: string | null
+  /** The DASH manifest's XML: separate picture and sound files (yt-dlp also reads dash_manifest). */
+  dash_manifest_xml_string?: string | null
+  dash_manifest?: string | null
 }
 
 type FbProgressive = { progressive_url?: string; metadata?: { quality?: string } }
@@ -25,7 +38,10 @@ type FbMedia = FbVideoUrls & {
   thumbnailImage?: FbImage | null
   videoDeliveryLegacyFields?: FbVideoUrls | null
   videoDeliveryResponseFragment?: {
-    videoDeliveryResponseResult?: { progressive_urls?: FbProgressive[] | null } | null
+    videoDeliveryResponseResult?: {
+      progressive_urls?: FbProgressive[] | null
+      dash_manifests?: ({ manifest_xml?: string | null } | null)[] | null
+    } | null
   } | null
 }
 
@@ -41,8 +57,12 @@ type FbStory = {
  * as JSON in <script> tags, and it can be read logged out through the relay.
  * Short links (fb.watch, /share/…) are plain redirects that the relay follows.
  * The MP4s and photos on fbcdn.net allow other sites, so files load directly.
+ * A video also lists its picture and sound as separate DASH files, like
+ * yt-dlp reads them: the sound alone, a sharper picture to merge with it, or
+ * the only way to save a video that has no single MP4.
  */
-export const extractFacebook: Extractor = async (url, signal) => {
+export const extractFacebook: Extractor = async (link, signal) => {
+  const url = embeddedPost(link)
   if (!isPostLink(url)) {
     throw new ExtractError('Open the video, reel, photo or post itself and copy its link.')
   }
@@ -50,19 +70,49 @@ export const extractFacebook: Extractor = async (url, signal) => {
   const landed = new URL(page.finalUrl)
 
   const videoId = videoIdOf(landed) ?? videoIdOf(url)
-  if (videoId) return [videoItem(findVideo(page.text, videoId))]
+  if (videoId) {
+    const video = findVideo(page.text, videoId)
+    if (!video) throw unavailable(page.text)
+    return [await videoItem(video, signal)]
+  }
 
   const photoId = photoIdOf(landed) ?? photoIdOf(url)
   if (photoId) {
     const photo = findPhoto(page.text, photoId)
     const item = photo && photoItem(photo)
-    if (!item) throw new ExtractError(MESSAGES.loginWall)
+    if (!item) throw unavailable(page.text)
     return [item]
   }
 
   const story = findStory(page.text)
-  if (!story) throw new ExtractError(MESSAGES.loginWall)
+  if (!story) throw unavailable(page.text)
   return storyItems(story, signal)
+}
+
+/**
+ * The post an embed shows: /plugins/video.php?href=…, /plugins/post.php?href=…
+ * and /video/embed?video_id=… (the forms yt-dlp accepts). Other links as they are.
+ */
+function embeddedPost(url: URL): URL {
+  if (/^\/plugins\/(?:video|post)\.php$/.test(url.pathname)) {
+    try {
+      const inner = new URL(url.searchParams.get('href') ?? '', 'https://www.facebook.com')
+      if (/(?:^|\.)(?:facebook|fb)\.com$|^fb\.watch$/i.test(inner.hostname)) return inner
+    } catch {
+      // not a link
+    }
+    return url
+  }
+  const id = /^\/video\/embed\/?$/.test(url.pathname) ? url.searchParams.get('video_id') : null
+  return id && /^\d+$/.test(id) ? new URL(`https://www.facebook.com/watch/?v=${id}`) : url
+}
+
+/** Why the page holds no media: an age check (the flag yt-dlp reads), otherwise a login wall. */
+function unavailable(html: string): ExtractError {
+  if (/\\?"is_age_gated\\?":true/.test(html)) {
+    return new ExtractError("Facebook only shows this to signed-in adults, so it can't be saved here.")
+  }
+  return new ExtractError(MESSAGES.loginWall)
 }
 
 function isPostLink(url: URL): boolean {
@@ -130,14 +180,20 @@ function* walk(root: unknown): Generator<Record<string, unknown>> {
 
 /** The video's own entry; pages also list other videos (a reel page shows the next reels). */
 function findVideo(html: string, id: string): FbMedia | null {
+  let withFile: FbMedia | null = null
   let fallback: FbMedia | null = null
+  let manifest: string | null = null
   for (const node of objectsIn(html, `"${id}"`)) {
     const media = node as FbMedia
     if (media.id !== id && media.videoId !== id) continue
-    if (videoUrl(media)) return media
-    if (media.videoDeliveryLegacyFields || media.videoDeliveryResponseFragment) fallback ??= media
+    manifest ??= manifestOf(media)
+    if (videoUrls(media).length) withFile ??= media
+    else if (media.videoDeliveryLegacyFields || media.videoDeliveryResponseFragment || manifestOf(media)) fallback ??= media
+    if (withFile && manifest) break
   }
-  return fallback
+  const found = withFile ?? fallback
+  // The manifest is sometimes on another copy of the same video in the page.
+  return found && manifest && !manifestOf(found) ? { ...found, dash_manifest_xml_string: manifest } : found
 }
 
 function findPhoto(html: string, id: string): FbMedia | null {
@@ -198,29 +254,65 @@ async function fullAlbum(story: FbStory, signal?: AbortSignal): Promise<FbMedia[
 
 /** Videos inside an album carry no files; each one's own page does. */
 async function albumVideo(entry: FbMedia, signal?: AbortSignal): Promise<RawItem | null> {
-  if (videoUrl(entry)) return videoItem(entry)
+  const own = await videoFiles(entry, signal)
+  if (own) return own
   if (!entry.id) return null
   const page = await load(`https://www.facebook.com/watch/?v=${entry.id}`, signal)
   const video = findVideo(page.text, entry.id)
-  if (!video || !videoUrl(video)) return null
-  const item = videoItem(video)
+  const item = video && (await videoFiles(video, signal))
+  if (!item) return null
   return { ...item, preview: item.preview ?? mediaUrl(entry.image?.uri) }
 }
 
-function videoItem(media: FbMedia | null): RawItem {
-  if (!media) throw new ExtractError(MESSAGES.loginWall)
-  const url = videoUrl(media)
-  if (!url) {
+async function videoItem(media: FbMedia, signal?: AbortSignal): Promise<RawItem> {
+  const item = await videoFiles(media, signal)
+  if (!item) {
     throw new ExtractError("Facebook only offers this video as a stream right now, which can't be saved as one file.")
   }
-  const preview = [media.preferred_thumbnail?.image?.uri, media.thumbnailImage?.uri, media.image?.uri]
-    .map(mediaUrl)
-    .find(Boolean)
-  return { type: 'video', url, preview: preview ?? null, ...fileSize(url, media), ext: 'mp4' }
+  return item
 }
 
-/** The best single MP4 file (with sound): HD when Facebook offers it, otherwise SD. */
-function videoUrl(media: FbMedia): string | null {
+/**
+ * The video as one MP4 with sound, with its DASH sound alongside (for saving
+ * the sound alone) and the DASH picture when that is sharper (merged with the
+ * sound when saving). Without an MP4, the DASH picture and sound alone, as
+ * yt-dlp merges them. Null when Facebook offers neither.
+ */
+async function videoFiles(media: FbMedia, signal?: AbortSignal): Promise<RawItem | null> {
+  const preview = [media.preferred_thumbnail?.image?.uri, media.thumbnailImage?.uri, media.image?.uri]
+    .map(mediaUrl)
+    .find(Boolean) ?? null
+  const dash = dashFiles(media)
+  const url = await playableFile(videoUrls(media), signal)
+
+  if (url) {
+    const item: RawItem = { type: 'video', url, preview, ...fileSize(url, media), ext: 'mp4' }
+    if (!dash.audio) return item
+    item.audio = { url: dash.audio.url }
+    // Only a picture known to be sharper: Facebook's own HD file is usually the best there is.
+    if (dash.video && item.width && item.height && pixels(dash.video) > item.width * item.height) {
+      item.hd = { url: dash.video.url, width: dash.video.width, height: dash.video.height }
+    }
+    return item
+  }
+
+  if (!dash.video || !dash.audio) return null
+  const { width, height } = dash.video
+  return {
+    type: 'video',
+    // Plays silently in the card; saving merges it with the sound.
+    url: dash.video.url,
+    preview,
+    width,
+    height,
+    ext: 'mp4',
+    audio: { url: dash.audio.url },
+    hd: { url: dash.video.url, width, height },
+  }
+}
+
+/** Single MP4 files with sound, best first: HD when Facebook offers it, then SD. */
+function videoUrls(media: FbMedia): string[] {
   const legacy = media.videoDeliveryLegacyFields ?? {}
   const progressive = media.videoDeliveryResponseFragment?.videoDeliveryResponseResult?.progressive_urls ?? []
   const quality = (name: string) =>
@@ -235,11 +327,126 @@ function videoUrl(media: FbMedia): string | null {
     media.playable_url,
     quality('SD'),
   ]
-  return candidates.find(isMp4) ?? null
+  return [...new Set(candidates.filter(isMp4))]
 }
 
 function isMp4(value: unknown): value is string {
   return Boolean(mediaUrl(value)) && new URL(value as string).pathname.endsWith('.mp4')
+}
+
+/**
+ * The first of the files this browser can play. Facebook's HD file is
+ * sometimes AV1 or VP9 rather than H.264, which many iPhones can't play, while
+ * its SD file stays H.264. A file's codec is read from its header. Outside a
+ * browser, or when the header doesn't say, the first file.
+ */
+async function playableFile(urls: string[], signal?: AbortSignal): Promise<string | null> {
+  if (typeof document === 'undefined') return urls[0] ?? null
+  for (const [index, url] of urls.entries()) {
+    // The last file is used either way.
+    if (index === urls.length - 1) return url
+    const format = await videoFormat(url, signal)
+    if (!format || format.startsWith('avc') || canPlay(`video/mp4; codecs="${PROBES[format]}"`)) return url
+  }
+  return null
+}
+
+/** A typical codec string for each picture format an MP4 names, to ask the browser about. */
+const PROBES: Record<string, string> = {
+  avc1: 'avc1.640028',
+  avc3: 'avc1.640028',
+  hvc1: 'hvc1.1.6.L120.90',
+  hev1: 'hvc1.1.6.L120.90',
+  vp09: 'vp09.00.40.08',
+  av01: 'av01.0.08M.08',
+}
+
+const HEAD_BYTES = 64 * 1024
+
+/**
+ * The picture format (avc1, vp09, av01, …) an MP4's sample description (stsd)
+ * names, from the file's first 64 KB. Null when it isn't there (the index can
+ * sit at the end) or the file can't be read.
+ */
+async function videoFormat(url: string, signal?: AbortSignal): Promise<string | null> {
+  let head: Uint8Array
+  try {
+    const response = await fetch(url, { headers: { Range: `bytes=0-${HEAD_BYTES - 1}` }, referrerPolicy: 'no-referrer', signal })
+    if (!response.ok || !response.body) return null
+    head = await readHead(response.body)
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
+  }
+  let text = ''
+  for (const byte of head) text += String.fromCharCode(byte)
+  // [size][stsd][version, flags][entry count][entry size][format]: the format is 16 bytes after "stsd".
+  for (let index = text.indexOf('stsd'); index !== -1; index = text.indexOf('stsd', index + 4)) {
+    const format = text.slice(index + 16, index + 20)
+    if (Object.hasOwn(PROBES, format)) return format
+  }
+  return null
+}
+
+/** Up to HEAD_BYTES of a body, without reading the rest (a server may ignore the Range). */
+async function readHead(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const head = new Uint8Array(HEAD_BYTES)
+  let length = 0
+  const reader = body.getReader()
+  try {
+    while (length < HEAD_BYTES) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const part = value.subarray(0, HEAD_BYTES - length)
+      head.set(part, length)
+      length += part.length
+    }
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  return head.subarray(0, length)
+}
+
+/** The video's DASH manifest, wherever this copy of the video keeps it (the fields yt-dlp reads). */
+function manifestOf(media: FbMedia): string | null {
+  const listed = media.videoDeliveryResponseFragment?.videoDeliveryResponseResult?.dash_manifests ?? []
+  const manifest = [
+    media.videoDeliveryLegacyFields?.dash_manifest_xml_string,
+    media.videoDeliveryLegacyFields?.dash_manifest,
+    media.dash_manifest_xml_string,
+    media.dash_manifest,
+    ...listed.map((entry) => entry?.manifest_xml),
+  ].find((value): value is string => typeof value === 'string' && value.trim() !== '')
+  if (!manifest || manifest.trimStart().startsWith('<')) return manifest ?? null
+  // Sometimes URL-encoded; yt-dlp decodes it the same way (unquote_plus).
+  try {
+    return decodeURIComponent(manifest.replace(/\+/g, ' '))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The sharpest picture this browser can play and the richest sound in the
+ * video's DASH manifest. Each is one whole file on fbcdn.net, which allows
+ * other sites. H.264 wins a tie; Facebook often lists only VP9 there.
+ */
+function dashFiles(media: FbMedia): { video: Rendition | null; audio: Rendition | null } {
+  const manifest = manifestOf(media)
+  if (!manifest) return { video: null, audio: null }
+  const { videos, audios } = readDashManifest(manifest, 'https://www.facebook.com/')
+  const isH264 = (rendition: Rendition) => rendition.codecs.startsWith('avc1')
+  const playable = (rendition: Rendition) =>
+    isH264(rendition) || (rendition.codecs !== '' && canPlay(`video/mp4; codecs="${rendition.codecs}"`))
+  const video = videos
+    .filter((rendition) => mediaUrl(rendition.url) && rendition.width && rendition.height && playable(rendition))
+    .sort((a, b) => pixels(b) - pixels(a) || Number(isH264(b)) - Number(isH264(a)) || b.bandwidth - a.bandwidth)[0]
+  const audio = audios.filter((rendition) => mediaUrl(rendition.url)).sort((a, b) => b.bandwidth - a.bandwidth)[0]
+  return { video: video ?? null, audio: audio ?? null }
+}
+
+function pixels(rendition: Rendition): number {
+  return (rendition.width ?? 0) * (rendition.height ?? 0)
 }
 
 /**
